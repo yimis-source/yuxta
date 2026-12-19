@@ -6,6 +6,7 @@
 //! It listens on 127.0.0.1 only. Any web page could send requests there, so
 //! every call needs a random token from the address that was opened, and
 //! the Host header must be the loopback address itself (no DNS rebinding).
+//! The token never goes on a command line, where other users could read it.
 //! It stops on its own a minute after the page was last open.
 
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -163,6 +164,16 @@ fn respond(stream: &mut TcpStream, status: &str, kind: &str, body: &str) -> anyh
     Ok(())
 }
 
+/// Writes `text` to `path`, readable by you only.
+fn write_private(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::create_dir_all(path.parent().context("bad path")?)?;
+    let _ = std::fs::remove_file(path);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).with_context(|| format!("writing {}", path.display()))?;
+    file.write_all(text.as_bytes())?;
+    Ok(())
+}
+
 fn qr_svg(text: &str) -> String {
     qrcode::QrCode::new(text).map(|c| c.render::<qrcode::render::svg::Color<'_>>().min_dimensions(240, 240).quiet_zone(true).build()).unwrap_or_default()
 }
@@ -174,7 +185,10 @@ pub fn run() -> anyhow::Result<()> {
     let mut gui = Gui { token: yuxta_transport::new_token()?, port, up: None };
     let url = format!("http://127.0.0.1:{port}/?t={}", gui.token);
     println!("Yuxta's control page: {url}");
-    if Command::new("xdg-open").arg(&url).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_err() {
+    // Other users can read a command line, so the browser gets a private file that forwards to the address.
+    let opener = log_path()?.with_file_name("gui.html");
+    write_private(&opener, &format!("<!DOCTYPE html><meta charset=utf-8><title>Yuxta</title><script>location.replace({:?})</script>", url))?;
+    if Command::new("xdg-open").arg(&opener).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_err() {
         println!("Open it in your browser.");
     }
     listener.set_nonblocking(true)?;
@@ -197,6 +211,7 @@ pub fn run() -> anyhow::Result<()> {
             Err(e) => return Err(e.into()),
         }
     }
+    let _ = std::fs::remove_file(&opener);
     println!("The control page was closed; yuxta keeps running if it was started (stop it with `yuxta down`).");
     Ok(())
 }
@@ -211,6 +226,17 @@ mod tests {
         assert_eq!(r, Request { method: "POST".into(), path: "/api/start".into(), token: "abc".into(), host: "127.0.0.1:5000".into() });
         assert_eq!(parse_request("GET / HTTP/1.1\r\n\r\n"), None, "no Host, no answer");
         assert_eq!(parse_request("GET /?x=1&t=zz HTTP/1.1\r\nhost: localhost:1\r\n").unwrap().token, "zz");
+    }
+
+    #[test]
+    fn opener_is_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = std::env::temp_dir().join(format!("yuxta-gui-test-{}", std::process::id())).join("gui.html");
+        write_private(&path, "x").unwrap();
+        write_private(&path, "y").unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "y");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

@@ -20,8 +20,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Create the virtual monitor, start streaming and show the URL and QR code
-    Up(UpArgs),
+    /// Create the virtual monitor, start streaming in the background and show the URL and QR code
+    Up {
+        /// Stay in this terminal until Ctrl+C instead of running in the background
+        #[arg(long)]
+        foreground: bool,
+        #[command(flatten)]
+        args: UpArgs,
+    },
     /// Stop streaming and remove the virtual monitor
     Down,
     /// Show the running session's address and QR code to connect a device
@@ -107,7 +113,9 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Doctor => doctor::run(),
-        Command::Up(args) => report(Config::load().and_then(|c| args.apply(c)).and_then(|c| session::up(&c))),
+        Command::Up { foreground, args } => {
+            report(Config::load().and_then(|c| args.apply(c)).and_then(|c| if foreground { session::up(&c) } else { session::up_background() }))
+        }
         Command::Record { file, seconds, software, memory, monitor } => {
             report(Config::load().and_then(|c| monitor.apply(c)).and_then(|c| record::record(&c, &file, seconds, software, memory)))
         }

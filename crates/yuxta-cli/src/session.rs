@@ -17,8 +17,14 @@ use yuxta_transport::Server;
 
 use crate::pipeline;
 
-/// How long `yuxta down` waits for a running `yuxta up` to clean up.
-const STOP_WAIT: Duration = Duration::from_secs(10);
+/// How long `yuxta down` waits for a running `yuxta up` to clean up: more
+/// than a desktop may take to remove the monitor (10 s), so a slow one is
+/// not cut short.
+const STOP_WAIT: Duration = Duration::from_secs(30);
+/// After this long, `yuxta down` says what it is waiting for.
+const STOP_NOTICE: Duration = Duration::from_secs(2);
+/// How long a background `yuxta up` may take to have an address.
+const START_WAIT: Duration = Duration::from_secs(20);
 /// How often `yuxta up` checks whether it was asked to stop.
 const TICK: Duration = Duration::from_millis(100);
 /// How long the monitor stays still before its last picture is sharpened.
@@ -44,6 +50,60 @@ pub struct Session {
 fn path() -> anyhow::Result<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
     Ok(PathBuf::from(dir).join("yuxta").join("session"))
+}
+
+/// Where a background `yuxta up` writes what it prints.
+pub fn log_path() -> anyhow::Result<PathBuf> {
+    Ok(path()?.with_file_name("up.log"))
+}
+
+/// Runs `yuxta ARGS` (an `up --foreground`) in its own process group, so it
+/// outlives the terminal or page that started it, and waits until it has an
+/// address. The child comes back so a caller that keeps running can reap it.
+pub fn spawn_up(args: &[String]) -> anyhow::Result<std::process::Child> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::process::CommandExt as _;
+    let log = log_path()?;
+    std::fs::create_dir_all(log.parent().context("bad log path")?)?;
+    let _ = std::fs::remove_file(&log);
+    // The log holds the address with its token: yours only.
+    let out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&log).with_context(|| format!("writing {}", log.display()))?;
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out)
+        .process_group(0)
+        .spawn()
+        .context("starting yuxta up")?;
+    let start = Instant::now();
+    loop {
+        if Session::current()?.is_some_and(|s| !s.url.is_empty()) {
+            return Ok(child);
+        }
+        if child.try_wait()?.is_some() || start.elapsed() > START_WAIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            let text = std::fs::read_to_string(&log).unwrap_or_default();
+            let why = text.lines().filter(|l| l.starts_with("yuxta:")).map(|l| l.trim_start_matches("yuxta: ")).collect::<Vec<_>>().join("\n");
+            bail!("{}", if why.is_empty() { "yuxta up did not start in time".to_string() } else { why });
+        }
+        std::thread::sleep(TICK);
+    }
+}
+
+/// `yuxta up` without `--foreground`: starts it in the background, shows
+/// the address and gives the terminal back.
+pub fn up_background() -> anyhow::Result<()> {
+    if let Some(s) = Session::current()? {
+        bail!("yuxta is already running (pid {}, monitor {}); stop it with `yuxta down`", s.pid, s.monitor);
+    }
+    let args: Vec<String> = std::env::args().skip(1).chain(["--foreground".to_string()]).collect();
+    spawn_up(&args)?;
+    pair()?;
+    emit("The first time, the browser warns about the certificate: it is yuxta's own, made on this PC. Accept it to continue.\n");
+    emit(&format!("yuxta runs in the background: `yuxta status` shows it, `yuxta down` stops it. Its messages go to {}.\n", log_path()?.display()));
+    Ok(())
 }
 
 impl Session {
@@ -285,13 +345,21 @@ pub fn down(config: &Config) -> anyhow::Result<()> {
             let pid = Pid::from_raw(s.pid).context("bad pid in the session file")?;
             rustix::process::kill_process(pid, Signal::TERM).context("stopping yuxta")?;
             let start = Instant::now();
+            let mut told = false;
             while alive(s.pid) && start.elapsed() < STOP_WAIT {
+                if !told && start.elapsed() > STOP_NOTICE {
+                    println!("Waiting for yuxta (pid {}) to remove the virtual monitor…", s.pid);
+                    told = true;
+                }
                 std::thread::sleep(TICK);
             }
             if alive(s.pid) {
-                bail!("yuxta (pid {}) did not stop within {} s", s.pid, STOP_WAIT.as_secs());
+                // Stuck: end it, then remove the monitor from here.
+                rustix::process::kill_process(pid, Signal::KILL).context("stopping yuxta")?;
+                println!("yuxta (pid {}) did not stop within {} s; ended it.", s.pid, STOP_WAIT.as_secs());
+            } else {
+                println!("Stopped yuxta (pid {}).", s.pid);
             }
-            println!("Stopped yuxta (pid {}).", s.pid);
             s.monitor
         }
         None => config.monitor_name.clone(),

@@ -37,7 +37,7 @@ An AUR package is coming.
 
 | Command | What it does |
 |---|---|
-| `yuxta up` | Creates the virtual monitor, starts streaming and shows the URL and QR code |
+| `yuxta up` | Creates the virtual monitor, starts streaming in the background and shows the URL and QR code; `--foreground` keeps it in the terminal until Ctrl+C |
 | `yuxta down` | Stops everything and removes the virtual monitor |
 | `yuxta pair` | Shows the running session's address and QR code again |
 | `yuxta doctor` | Checks the compositor, dependencies, GPU, firewall and network, with a fix for each problem |

@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Changed
+
+- `yuxta up` starts in the background, shows the address and QR code and gives the terminal back; `--foreground` keeps the old behaviour. Its messages go to `$XDG_RUNTIME_DIR/yuxta/up.log`, readable by you only.
+
+### Fixed
+
+- `yuxta down` no longer gives up after 10 s while a slow desktop is still removing the monitor: it waits up to 30 s, says what it is waiting for, and then ends a stuck `yuxta up` and removes the monitor itself.
+
 ## 0.3.0 - 2026-12-19
 
 Experimental X11, and a control page for people who do not use a terminal.

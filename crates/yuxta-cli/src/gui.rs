@@ -11,7 +11,6 @@
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -25,8 +24,6 @@ use crate::session::Session;
 const PAGE: &str = include_str!("gui.html");
 /// How long after the last request the control page stops.
 const IDLE: Duration = Duration::from_secs(60);
-/// How long a start may take before the page is told it failed.
-const START_WAIT: Duration = Duration::from_secs(20);
 
 /// What a request asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -47,11 +44,6 @@ fn parse_request(head: &str) -> Option<Request> {
     let token = query.split('&').find_map(|kv| kv.strip_prefix("t=")).unwrap_or_default().to_string();
     let host = lines.find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("host")).map(|(_, v)| v.trim().to_string()))?;
     Some(Request { method, path: path.to_string(), token, host })
-}
-
-fn log_path() -> anyhow::Result<PathBuf> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").context("XDG_RUNTIME_DIR is not set")?;
-    Ok(PathBuf::from(dir).join("yuxta").join("up.log"))
 }
 
 struct Gui {
@@ -82,39 +74,12 @@ impl Gui {
         }
     }
 
-    /// Starts `yuxta up` in its own process group, so it outlives this page,
-    /// and waits until it has an address or fails.
+    /// Starts `yuxta up` in the background, unless it runs already.
     fn start(&mut self) -> anyhow::Result<()> {
-        if Session::current()?.is_some() {
-            return Ok(());
+        if Session::current()?.is_none() {
+            self.up = Some(crate::session::spawn_up(&["up".into(), "--foreground".into()])?);
         }
-        let log = log_path()?;
-        std::fs::create_dir_all(log.parent().context("bad log path")?)?;
-        let out = std::fs::File::create(&log).with_context(|| format!("writing {}", log.display()))?;
-        use std::os::unix::process::CommandExt as _;
-        let mut child = Command::new(std::env::current_exe()?)
-            .arg("up")
-            .stdin(Stdio::null())
-            .stdout(out.try_clone()?)
-            .stderr(out)
-            .process_group(0)
-            .spawn()
-            .context("starting yuxta up")?;
-        let start = Instant::now();
-        loop {
-            if Session::current()?.is_some_and(|s| !s.url.is_empty()) {
-                self.up = Some(child);
-                return Ok(());
-            }
-            if child.try_wait()?.is_some() || start.elapsed() > START_WAIT {
-                let _ = child.kill();
-                let _ = child.wait();
-                let text = std::fs::read_to_string(&log).unwrap_or_default();
-                let why = text.lines().filter(|l| l.starts_with("yuxta:")).collect::<Vec<_>>().join("\n");
-                anyhow::bail!("{}", if why.is_empty() { "yuxta up did not start in time".to_string() } else { why });
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        Ok(())
     }
 
     fn handle(&mut self, stream: &mut TcpStream) -> anyhow::Result<()> {
@@ -174,7 +139,7 @@ pub fn run() -> anyhow::Result<()> {
     let url = format!("http://127.0.0.1:{port}/?t={}", gui.token);
     println!("Yuxta's control page: {url}");
     // Other users can read a command line, so the browser gets a private file that forwards to the address.
-    let opener = log_path()?.with_file_name("gui.html");
+    let opener = crate::session::log_path()?.with_file_name("gui.html");
     std::fs::create_dir_all(opener.parent().context("bad path")?)?;
     let _ = std::fs::remove_file(&opener);
     write_private(&opener, format!("<!DOCTYPE html><meta charset=utf-8><title>Yuxta</title><script>location.replace({:?})</script>", url).as_bytes())?;

@@ -2028,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta-capture"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "memmap2",
@@ -2065,7 +2065,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "rustix",
@@ -2075,7 +2075,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta-encode"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "ffmpeg-sys-next",
@@ -2084,7 +2084,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta-gnome"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "yuxta-capture",
@@ -2094,7 +2094,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta-hyprland"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2103,7 +2103,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta-input"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "wayland-client",
@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta-kde"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "wayland-client",
@@ -2124,7 +2124,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta-sway"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -2133,7 +2133,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta-transport"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "getrandom 0.4.4",
@@ -2145,7 +2145,7 @@ dependencies = [
 
 [[package]]
 name = "yuxta-x11"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "memmap2",

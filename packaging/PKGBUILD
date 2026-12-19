@@ -1,5 +1,5 @@
 pkgname=yuxta
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc='Turn any device with a browser into a real extended monitor for Linux'
 arch=('x86_64' 'aarch64')
@@ -17,7 +17,7 @@ optdepends=('hyprland: one of the supported desktops'
 makedepends=('cargo' 'clang' 'cmake' 'npm')
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('45402bf8160e584b946e62a246b30eee513ede83175cb836f7ee3e61779c61c3')
+sha256sums=('SKIP')
 
 prepare() {
   cd "$pkgname-$pkgver"

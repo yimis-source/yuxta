@@ -236,7 +236,7 @@ Device connected. <span class="caret"></span></pre>
         </div>
       </div>
       <h2 class="small">One command.</h2>
-      <p>Yuxta adds a real virtual monitor to Hyprland, Sway, KDE Plasma or GNOME. Windows move onto it like onto any other screen.</p>
+      <p>Yuxta adds a real virtual monitor to Hyprland, Sway, KDE Plasma or GNOME, and to X11 where the graphics driver allows it. Windows move onto it like onto any other screen. Rather not use a terminal? <code>yuxta gui</code>, or Yuxta in your applications menu, does the same with one button.</p>
     </article>
     <article class="panel feature">
       <div class="demo" aria-hidden="true">
@@ -253,7 +253,7 @@ Device connected. <span class="caret"></span></pre>
         <div class="flow"><span>Compositor</span><em>to</em><span class="gpu">GPU surface</span><em>to</em><span>H.264</span></div>
       </div>
       <h2 class="small">Frames stay on the GPU.</h2>
-      <p>On Hyprland and Sway the compositor copies each frame into a surface the encoder made, so the CPU barely notices; on KDE Plasma and GNOME frames arrive over PipeWire. When the screen stops, text sharpens in under half a second, and with no device connected nothing is captured at all.</p>
+      <p>On Hyprland and Sway the compositor copies each frame into a surface the encoder made, so the CPU barely notices; on KDE Plasma and GNOME frames arrive over PipeWire, and on X11 through shared memory. When the screen stops, text sharpens in under half a second, and with no device connected nothing is captured at all.</p>
     </article>
   </section>
 
@@ -267,6 +267,7 @@ Device connected. <span class="caret"></span></pre>
         <li><code>yuxta pair</code>Shows the link and QR code again</li>
         <li><code>yuxta doctor</code>Checks the compositor, GPU, firewall and network</li>
         <li><code>yuxta status</code>Shows the session, the device and its latency</li>
+        <li><code>yuxta gui</code>The same in a page in your browser: start, stop, QR code and checks</li>
       </ul>
     </div>
     <div class="install">
@@ -286,7 +287,7 @@ Device connected. <span class="caret"></span></pre>
 <pre id="run"><span class="p">$ </span>yuxta doctor
 <span class="p">$ </span>yuxta up</pre>
       </div>
-      <p class="note">An AUR package is coming. The first time, the browser warns about Yuxta's own certificate, made on your PC; accept it once.</p>
+      <p class="note">An AUR package is coming. The first time, the browser warns about Yuxta's own certificate, made on your PC; accept it once. The Arch package also adds Yuxta to the applications menu.</p>
     </div>
   </section>
 

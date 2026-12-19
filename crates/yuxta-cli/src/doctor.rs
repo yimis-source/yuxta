@@ -71,9 +71,6 @@ pub fn run() -> ExitCode {
 }
 
 fn desktop_checks(desktop: Option<Desktop>) -> Vec<Check> {
-    if std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "x11") {
-        return vec![fail("Desktop", "an X11 session", format!("yuxta needs Wayland: log in to {}", crate::desktop::SUPPORTED))];
-    }
     match desktop {
         Some(Desktop::Hyprland) => hyprland(),
         Some(Desktop::Sway) => vec![match yuxta_sway::version() {
@@ -81,7 +78,27 @@ fn desktop_checks(desktop: Option<Desktop>) -> Vec<Check> {
             Err(e) => fail("Sway", format!("{e:#}"), "check that swaymsg works: `swaymsg -t get_version`"),
         }],
         Some(d @ (Desktop::Kde | Desktop::Gnome)) => vec![ok("Desktop", d.name()), pipewire()],
+        Some(Desktop::X11) => vec![x11()],
         None => vec![fail("Desktop", "no supported desktop found", format!("start yuxta from a terminal inside {}", crate::desktop::SUPPORTED))],
+    }
+}
+
+/// X11 needs a video output with nothing plugged in, switched on by xrandr.
+fn x11() -> Check {
+    match yuxta_x11::xrandr(&["--query"]).map(|t| yuxta_x11::parse_query(&t)) {
+        Err(e) => fail("X11 (experimental)", format!("{e:#}"), "install xrandr: `sudo pacman -S xorg-xrandr`"),
+        Ok(outputs) => match outputs.iter().find(|o| !o.connected && o.geometry.is_none()) {
+            Some(free) => warn(
+                "X11 (experimental)",
+                format!("free output {} for the virtual monitor", free.name),
+                "if `yuxta up` cannot switch it on, the graphics driver does not allow it (amdgpu and intel do; modesetting and NVIDIA usually not)",
+            ),
+            None => fail(
+                "X11 (experimental)",
+                "every video output is in use",
+                "X11 cannot make a monitor out of nothing; unplug a monitor, or use a Wayland session",
+            ),
+        },
     }
 }
 
@@ -151,7 +168,7 @@ impl wayland_client::Dispatch<wayland_client::protocol::wl_registry::WlRegistry,
 fn wayland(desktop: Option<Desktop>) -> Vec<Check> {
     let (protocols, fix) = match desktop {
         Some(Desktop::Kde) => (&KWIN_PROTOCOLS, "run `yuxta up` once so it writes its desktop file, then log out and back in"),
-        Some(Desktop::Gnome) => return Vec::new(),
+        Some(Desktop::Gnome | Desktop::X11) => return Vec::new(),
         Some(d) => (&PROTOCOLS, if d == Desktop::Sway { "update Sway" } else { "update Hyprland" }),
         None => (&PROTOCOLS, "use a supported desktop"),
     };

@@ -52,7 +52,7 @@ impl DisplayBackend for Sway {
             .map(|m| m.name)
             .find(|n| n.starts_with("HEADLESS-") && !before.iter().any(|m| &m.name == n))
             .context("Sway created no headless output")?;
-        let (x, y) = position(&spec.position, spec.width, spec.height, &before);
+        let (x, y) = yuxta_core::position(&spec.position, spec.width, spec.height, &before);
         let mode = format!("{}x{}@{}Hz", spec.width, spec.height, spec.refresh_hz);
         let set = swaymsg(&["output", &name, "mode", "--custom", &mode, "position", &x.to_string(), &y.to_string(), "scale", "1"]);
         let found = set.and_then(|_| self.monitors()?.into_iter().find(|m| m.name == name).context("the virtual monitor vanished"));
@@ -71,21 +71,6 @@ impl DisplayBackend for Sway {
 
     fn monitors(&self) -> anyhow::Result<Vec<Monitor>> {
         parse_outputs(&swaymsg(&["-t", "get_outputs", "--raw"])?)
-    }
-}
-
-/// Where the new monitor goes, from the config's Hyprland-style position:
-/// `auto-right` (also `auto`), `auto-left`, `auto-up`, `auto-down` or `XxY`.
-pub fn position(spec: &str, width: u32, height: u32, others: &[Monitor]) -> (i32, i32) {
-    let right = others.iter().map(|m| m.x + m.width as i32).max().unwrap_or(0);
-    let bottom = others.iter().map(|m| m.y + m.height as i32).max().unwrap_or(0);
-    let left = others.iter().map(|m| m.x).min().unwrap_or(0);
-    let top = others.iter().map(|m| m.y).min().unwrap_or(0);
-    match spec {
-        "auto-left" => (left - width as i32, top),
-        "auto-up" => (left, top - height as i32),
-        "auto-down" => (left, bottom),
-        _ => spec.split_once('x').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).unwrap_or((right, top)),
     }
 }
 
@@ -126,17 +111,5 @@ mod tests {
         ]"#;
         assert_eq!(parse_outputs(json).unwrap(), vec![m("eDP-1", 0, 0, 2560, 1600), m("HEADLESS-1", 1280, 0, 2000, 1200)]);
         assert!(parse_outputs(r#"[{"name":"X","active":true}]"#).is_err());
-    }
-
-    #[test]
-    fn positions_follow_the_hyprland_words() {
-        let others = [m("A", 0, 0, 1920, 1080), m("B", 1920, 100, 1280, 1024)];
-        assert_eq!(position("auto-right", 2000, 1200, &others), (3200, 0));
-        assert_eq!(position("auto", 2000, 1200, &others), (3200, 0));
-        assert_eq!(position("auto-left", 2000, 1200, &others), (-2000, 0));
-        assert_eq!(position("auto-up", 2000, 1200, &others), (0, -1200));
-        assert_eq!(position("auto-down", 2000, 1200, &others), (0, 1124));
-        assert_eq!(position("100x-50", 2000, 1200, &others), (100, -50));
-        assert_eq!(position("auto-right", 2000, 1200, &[]), (0, 0));
     }
 }

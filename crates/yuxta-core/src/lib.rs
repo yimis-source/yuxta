@@ -38,15 +38,30 @@ pub trait DisplayBackend {
     fn remove(&self, name: &str) -> anyhow::Result<()>;
     /// Every monitor, virtual ones included.
     fn monitors(&self) -> anyhow::Result<Vec<Monitor>>;
-    /// The PipeWire node streaming the monitor just created, on desktops that
-    /// hand frames out that way (KDE Plasma, GNOME). `None`: wlr-screencopy.
-    fn pipewire_node(&self) -> Option<u32> {
+    /// Capture of `monitor`, for desktops without wlr-screencopy (a PipeWire
+    /// stream on KDE Plasma and GNOME, shared memory on X11). `None`: use it.
+    fn capture(&self, _monitor: &Monitor, _fps: u32) -> Option<anyhow::Result<Box<dyn CaptureBackend + Send>>> {
         None
     }
     /// Touch input on `monitor`, for desktops without wlr-virtual-pointer.
     /// `None`: use wlr-virtual-pointer.
     fn input(&self, _monitor: &Monitor) -> Option<anyhow::Result<Box<dyn InputBackend + Send>>> {
         None
+    }
+}
+
+/// Where the new monitor goes, from the config's Hyprland-style position:
+/// `auto-right` (also `auto`), `auto-left`, `auto-up`, `auto-down` or `XxY`.
+pub fn position(spec: &str, width: u32, height: u32, others: &[Monitor]) -> (i32, i32) {
+    let right = others.iter().map(|m| m.x + m.width as i32).max().unwrap_or(0);
+    let bottom = others.iter().map(|m| m.y + m.height as i32).max().unwrap_or(0);
+    let left = others.iter().map(|m| m.x).min().unwrap_or(0);
+    let top = others.iter().map(|m| m.y).min().unwrap_or(0);
+    match spec {
+        "auto-left" => (left - width as i32, top),
+        "auto-up" => (left, top - height as i32),
+        "auto-down" => (left, bottom),
+        _ => spec.split_once('x').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).unwrap_or((right, top)),
     }
 }
 
@@ -156,4 +171,25 @@ pub trait Transport {
 pub fn now_us() -> u64 {
     let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     t.tv_sec as u64 * 1_000_000 + t.tv_nsec as u64 / 1_000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn m(name: &str, x: i32, y: i32, width: u32, height: u32) -> Monitor {
+        Monitor { name: name.into(), x, y, width, height }
+    }
+
+    #[test]
+    fn positions_follow_the_hyprland_words() {
+        let others = [m("A", 0, 0, 1920, 1080), m("B", 1920, 100, 1280, 1024)];
+        assert_eq!(position("auto-right", 2000, 1200, &others), (3200, 0));
+        assert_eq!(position("auto", 2000, 1200, &others), (3200, 0));
+        assert_eq!(position("auto-left", 2000, 1200, &others), (-2000, 0));
+        assert_eq!(position("auto-up", 2000, 1200, &others), (0, -1200));
+        assert_eq!(position("auto-down", 2000, 1200, &others), (0, 1124));
+        assert_eq!(position("100x-50", 2000, 1200, &others), (100, -50));
+        assert_eq!(position("auto-right", 2000, 1200, &[]), (0, 0));
+    }
 }

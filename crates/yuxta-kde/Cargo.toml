@@ -8,9 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 yuxta-core.workspace = true
+yuxta-capture.workspace = true
 anyhow = "1.0.105"
 wayland-client = "0.31.15"
 wayland-protocols-plasma = { version = "0.3", features = ["client"] }
-
-[dev-dependencies]
-yuxta-capture.workspace = true

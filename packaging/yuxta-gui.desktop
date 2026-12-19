@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Yuxta
+GenericName=Extended monitor
+Comment=Use a tablet or phone as an extra monitor
+Exec=/usr/bin/yuxta gui
+Icon=yuxta
+Terminal=false
+Categories=Utility;
+Keywords=monitor;display;tablet;screen;

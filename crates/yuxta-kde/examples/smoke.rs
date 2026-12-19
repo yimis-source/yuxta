@@ -5,15 +5,15 @@
 
 use std::time::{Duration, Instant};
 
-use yuxta_core::{CaptureBackend, DisplayBackend, InputEvent, MonitorSpec};
+use yuxta_core::{DisplayBackend, InputEvent, MonitorSpec};
 
 fn main() -> anyhow::Result<()> {
     let kde = yuxta_kde::Kde::connect()?;
     let spec = MonitorSpec { name: "YUXTA".into(), width: 1280, height: 800, refresh_hz: 60, position: "auto-right".into() };
     let monitor = kde.create(&spec)?;
-    println!("monitor: {monitor:?}, node {:?}", kde.pipewire_node());
+    println!("monitor: {monitor:?}");
     assert_eq!((monitor.width, monitor.height), (1280, 800));
-    let mut capture = yuxta_capture::PipeWireCapture::connect(kde.pipewire_node().unwrap(), monitor.width, monitor.height, 60)?;
+    let mut capture = kde.capture(&monitor, 60).unwrap()?;
     let mut input = kde.input(&monitor).unwrap()?;
     let mover = std::thread::spawn(move || {
         for i in 0..200 {

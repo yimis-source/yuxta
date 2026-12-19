@@ -8,5 +8,6 @@ rust-version.workspace = true
 
 [dependencies]
 yuxta-core.workspace = true
+yuxta-capture.workspace = true
 anyhow = "1.0.105"
 zbus = "5.19.0"

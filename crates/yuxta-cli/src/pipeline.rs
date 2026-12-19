@@ -5,7 +5,7 @@
 //! With VA-API the compositor copies frames straight into the encoder's GPU
 //! surfaces and no pixel passes through the CPU; otherwise frames come
 //! through shared memory. On KDE Plasma and GNOME frames come from the
-//! desktop's PipeWire stream, through memory.
+//! desktop's PipeWire stream, and on X11 from shared memory.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 
 use anyhow::Context as _;
-use yuxta_capture::{PipeWireCapture, Screencopy};
+use yuxta_capture::Screencopy;
 use yuxta_core::{CaptureBackend, DisplayBackend, EncoderBackend, Frame, Monitor, Packet, PixelFormat};
 use yuxta_encode::{H264, Kind};
 
@@ -75,14 +75,14 @@ pub struct Capture {
 #[allow(clippy::large_enum_variant)]
 enum Source {
     Screencopy(Screencopy),
-    PipeWire(PipeWireCapture),
+    Desktop(Box<dyn CaptureBackend + Send>),
 }
 
 impl Source {
     fn capture(&mut self) -> &mut dyn CaptureBackend {
         match self {
             Self::Screencopy(s) => s,
-            Self::PipeWire(p) => p,
+            Self::Desktop(c) => &mut **c,
         }
     }
 }
@@ -98,8 +98,8 @@ fn gpu_path(screencopy: &mut Screencopy, encoder: &mut H264) -> anyhow::Result<(
 }
 
 pub fn start(display: &dyn DisplayBackend, monitor: &Monitor, fps: u32, encoder: &mut H264, allow_gpu: bool) -> anyhow::Result<Capture> {
-    let mut source = match display.pipewire_node() {
-        Some(node) => Source::PipeWire(PipeWireCapture::connect(node, monitor.width, monitor.height, fps)?),
+    let mut source = match display.capture(monitor, fps) {
+        Some(capture) => Source::Desktop(capture?),
         None => Source::Screencopy(Screencopy::connect(&monitor.name)?),
     };
     let gpu = match &mut source {

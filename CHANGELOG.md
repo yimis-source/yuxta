@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- X11, experimental: the virtual monitor is a video output with nothing plugged in, switched on by `xrandr` with a mode computed as `cvt -r` does; capture through MIT-SHM when DAMAGE reports a change, touch through XTEST. Works with the drivers that allow it (amdgpu, intel); `yuxta doctor` names the free output. Capture and touch tested on a full Xwayland server (58 fps, exact pointer); switching on an output is not tested yet.
+- `yuxta gui`: a control page in the browser for people who do not use a terminal, with start and stop, the QR code, whether a device is connected, the measurements and the checks of `yuxta doctor`. It listens on 127.0.0.1 behind a random token and closes a minute after the page. The package adds Yuxta to the applications menu.
+
 ## 0.2.0 - 2026-12-19
 
 Every major Wayland desktop: Hyprland, Sway, KDE Plasma and GNOME.

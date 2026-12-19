@@ -10,7 +10,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
-use yuxta_core::{Button, DisplayBackend, InputBackend, InputEvent, Monitor, MonitorSpec};
+use yuxta_capture::PipeWireCapture;
+use yuxta_core::{Button, CaptureBackend, DisplayBackend, InputBackend, InputEvent, Monitor, MonitorSpec};
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
@@ -111,8 +112,9 @@ impl DisplayBackend for Gnome {
         Ok(self.live.lock().unwrap().iter().map(|l| l.monitor.clone()).collect())
     }
 
-    fn pipewire_node(&self) -> Option<u32> {
-        self.live.lock().unwrap().as_ref().map(|l| l.node)
+    fn capture(&self, monitor: &Monitor, fps: u32) -> Option<anyhow::Result<Box<dyn CaptureBackend + Send>>> {
+        let node = self.live.lock().unwrap().as_ref()?.node;
+        Some(PipeWireCapture::connect(node, monitor.width, monitor.height, fps).map(|c| Box::new(c) as Box<dyn CaptureBackend + Send>))
     }
 
     fn input(&self, _monitor: &Monitor) -> Option<anyhow::Result<Box<dyn InputBackend + Send>>> {

@@ -15,7 +15,8 @@ use wayland_client::protocol::{wl_output, wl_registry};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy as _, QueueHandle, WEnum};
 use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input as fake_input;
 use wayland_protocols_plasma::screencast::v1::client::{zkde_screencast_stream_unstable_v1 as stream_v1, zkde_screencast_unstable_v1 as screencast_v1};
-use yuxta_core::{Button, DisplayBackend, InputBackend, InputEvent, Monitor, MonitorSpec};
+use yuxta_capture::PipeWireCapture;
+use yuxta_core::{Button, CaptureBackend, DisplayBackend, InputBackend, InputEvent, Monitor, MonitorSpec};
 
 /// The interfaces yuxta asks KWin for, as the desktop file lists them.
 const INTERFACES: &str = "zkde_screencast_unstable_v1;org_kde_kwin_fake_input;";
@@ -183,8 +184,9 @@ impl DisplayBackend for Kde {
         Ok(inner.0.state.monitors())
     }
 
-    fn pipewire_node(&self) -> Option<u32> {
-        self.inner.lock().unwrap().1.last().map(|(_, _, node)| *node)
+    fn capture(&self, monitor: &Monitor, fps: u32) -> Option<anyhow::Result<Box<dyn CaptureBackend + Send>>> {
+        let node = self.inner.lock().unwrap().1.iter().find(|(n, _, _)| *n == monitor.name).map(|(_, _, node)| *node)?;
+        Some(PipeWireCapture::connect(node, monitor.width, monitor.height, fps).map(|c| Box::new(c) as Box<dyn CaptureBackend + Send>))
     }
 
     fn input(&self, monitor: &Monitor) -> Option<anyhow::Result<Box<dyn InputBackend + Send>>> {

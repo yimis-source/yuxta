@@ -4,11 +4,11 @@
 
 Yuxta turns any device with a browser (a tablet, a phone, another computer) into a real extended monitor for a Linux PC. Run one command on the PC, open the link or scan the QR code on the device, and you see and control the virtual monitor by touch. Nothing is installed on the device.
 
-> **Status: 0.2.0.** Hyprland, Sway, KDE Plasma and GNOME, on Wayland. Every command works on Hyprland and has been used on a real tablet; see [Desktops](#desktops) for how each one was tested, and [Performance](#performance) for what was measured.
+> **Status: 0.2.0.** Hyprland, Sway, KDE Plasma and GNOME on Wayland, plus experimental X11. Every command works on Hyprland and has been used on a real tablet; see [Desktops](#desktops) for how each one was tested, and [Performance](#performance) for what was measured.
 
 ## Requirements
 
-- Linux on Wayland with **Hyprland**, **Sway**, **KDE Plasma 6** or **GNOME**. yuxta finds which one it runs in by itself.
+- Linux on Wayland with **Hyprland**, **Sway**, **KDE Plasma 6** or **GNOME**, or **X11** (experimental, see [Desktops](#desktops)). yuxta finds which one it runs in by itself.
 - PipeWire, on KDE Plasma and GNOME.
 - FFmpeg (for VA-API and libx264 encoding).
 - A GPU with VA-API H.264 encoding (AMD or Intel). Software encoding is the fallback.
@@ -42,6 +42,7 @@ An AUR package is coming.
 | `yuxta pair` | Shows the running session's address and QR code again |
 | `yuxta doctor` | Checks the compositor, dependencies, GPU, firewall and network, with a fix for each problem |
 | `yuxta status` | Shows the active session, connected devices and latency |
+| `yuxta gui` | Opens a control page in the browser, for use without a terminal: start and stop, the QR code, the measurements and the checks. The package also adds Yuxta to the applications menu |
 
 ## Configuration
 
@@ -111,10 +112,11 @@ On a real tablet over Wi-Fi, `yuxta status` reported, over 36 frames: captured t
 | Sway | `swaymsg create_output` (named `HEADLESS-N`) | wlr-screencopy, on the GPU | wlr-virtual-pointer | Unit tests only: no Sway on the test machine |
 | KDE Plasma 6 | KWin's `zkde_screencast` virtual output | PipeWire, through memory | KWin fake input | In a nested KWin 6.8: monitor, 60 fps capture, touch and Chrome showing the stream (20 ms p50) |
 | GNOME | Mutter's `RecordVirtual` over D-Bus | PipeWire, through memory | Mutter remote desktop | Not run yet: no GNOME on the test machine. Reports welcome |
+| X11 (experimental) | A free video output switched on with `xrandr` | MIT-SHM, when DAMAGE reports a change | XTEST | Capture and touch on a full Xwayland server: 58 fps, exact pointer. Switching on the output is not tested: it needs a real X server with a free output |
 
 On KDE Plasma, KWin lets only programs named in a desktop file use the virtual monitor and input. The package installs `/usr/share/applications/yuxta.desktop` for `/usr/bin/yuxta`. A copy built from source writes `~/.local/share/applications/yuxta.desktop` for its own path on its first run; if KWin still refuses, log out and back in once. On KDE Plasma and GNOME the desktop lays the monitor out itself, so `position` is ignored: move it in the display settings.
 
-X11 is not supported. X11 cannot add a monitor without help from the graphics driver, so there is no general way to do it.
+On X11 there is no such thing as a virtual monitor, so yuxta switches on a video output of the graphics card that has nothing plugged in, with a mode made up for it. The `amdgpu` and `intel` drivers allow that; `modesetting` and NVIDIA usually do not, and `yuxta doctor` and `yuxta up` say so. It needs `xrandr`, and the cursor is not drawn into the picture yet.
 
 ## Known limitations
 

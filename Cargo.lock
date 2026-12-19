@@ -78,6 +78,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "as-raw-xcb-connection"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
+
+[[package]]
 name = "asn1-rs"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -721,6 +727,16 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -1965,6 +1981,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "x11rb"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
+dependencies = [
+ "as-raw-xcb-connection",
+ "gethostname",
+ "libc",
+ "rustix",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
 name = "x509-parser"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1999,6 +2034,7 @@ dependencies = [
  "clap",
  "qrcode",
  "rustix",
+ "serde_json",
  "signal-hook",
  "wayland-client",
  "yuxta-capture",
@@ -2010,6 +2046,7 @@ dependencies = [
  "yuxta-kde",
  "yuxta-sway",
  "yuxta-transport",
+ "yuxta-x11",
 ]
 
 [[package]]
@@ -2050,6 +2087,7 @@ name = "yuxta-gnome"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "yuxta-capture",
  "yuxta-core",
  "zbus",
 ]
@@ -2102,6 +2140,16 @@ dependencies = [
  "rcgen",
  "rustls",
  "tungstenite",
+ "yuxta-core",
+]
+
+[[package]]
+name = "yuxta-x11"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "memmap2",
+ "x11rb",
  "yuxta-core",
 ]
 

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yuxta</title>
+<style>
+:root {
+  --bg: #f6f8fb; --ink: #141a2e; --muted: #555c74; --panel: #ecf0f6; --line: #d9dfea;
+  --accent: #4b42d6; --coral: #ff7a59; --ok: #1f8a5b; --bad: #c2382b;
+  --sans: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--sans); }
+main { width: min(440px, 100% - 32px); background: #fff; border: 1px solid var(--line); border-radius: 28px; padding: 32px; box-shadow: 0 20px 50px -30px rgba(20, 26, 46, .35); }
+header { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
+header h1 { font-size: 22px; margin: 0; letter-spacing: -.02em; }
+header small { margin-left: auto; color: var(--muted); font-size: 13px; }
+.state { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 0 0 6px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.dot.on { background: var(--ok); } .dot.wait { background: var(--coral); animation: pulse 1s infinite alternate; }
+@keyframes pulse { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .dot.wait { animation: none; } }
+p.hint { color: var(--muted); margin: 0 0 24px; }
+.qr { display: grid; place-items: center; background: var(--panel); border-radius: 20px; padding: 16px; margin-bottom: 16px; }
+.qr svg { width: 220px; height: 220px; display: block; }
+.url { font: 13px/1.4 var(--mono); word-break: break-all; background: var(--panel); border-radius: 12px; padding: 10px 12px; margin: 0 0 16px; user-select: all; }
+.stats { color: var(--muted); font-size: 13px; margin: 0 0 20px; }
+button { font: 600 16px var(--sans); border: 0; border-radius: 999px; padding: 14px 22px; cursor: pointer; width: 100%; }
+button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: .6; cursor: default; }
+.primary { background: var(--accent); color: #fff; }
+.secondary { background: var(--panel); color: var(--ink); margin-top: 10px; }
+.error { background: #fdeceA; color: var(--bad); border-radius: 12px; padding: 10px 12px; margin: 0 0 16px; white-space: pre-wrap; font-size: 14px; }
+pre.report { font: 12px/1.45 var(--mono); background: var(--panel); border-radius: 12px; padding: 12px; overflow-x: auto; white-space: pre-wrap; margin: 12px 0 0; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="4" width="18" height="14" rx="3" fill="#4b42d6"/><rect x="12" y="12" width="18" height="14" rx="3" fill="#ff7a59" stroke="#fff" stroke-width="2"/></svg>
+    <h1>Yuxta</h1>
+    <small id="desktop"></small>
+  </header>
+
+  <p class="state"><span class="dot" id="dot"></span><span id="state">Checking…</span></p>
+  <p class="hint" id="hint"></p>
+  <p class="error" id="error" role="alert" hidden></p>
+
+  <section id="running" hidden>
+    <div class="qr" id="qr" aria-label="QR code with the address to open on the device"></div>
+    <p class="url" id="url"></p>
+    <p class="stats" id="stats"></p>
+  </section>
+
+  <button class="primary" id="toggle" disabled>Start</button>
+  <button class="secondary" id="check">Check this PC</button>
+  <pre class="report" id="report" hidden></pre>
+</main>
+<script>
+const token = new URLSearchParams(location.search).get('t') || '';
+const $ = id => document.getElementById(id);
+let running = false, busy = false;
+
+async function api(path, method = 'GET') {
+  const r = await fetch(`${path}?t=${encodeURIComponent(token)}`, { method });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+function showError(text) { $('error').textContent = text || ''; $('error').hidden = !text; }
+
+function render(s) {
+  running = s.running;
+  $('desktop').textContent = s.desktop;
+  $('running').hidden = !(s.running && !s.starting);
+  if (!s.running) {
+    $('dot').className = 'dot';
+    $('state').textContent = 'Stopped';
+    $('hint').textContent = 'Start to add a virtual monitor to this PC, then open its address on your tablet or phone.';
+  } else if (s.starting) {
+    $('dot').className = 'dot wait';
+    $('state').textContent = 'Starting…';
+    $('hint').textContent = '';
+  } else {
+    $('dot').className = s.device ? 'dot on' : 'dot wait';
+    $('state').textContent = s.device ? 'Device connected' : 'Waiting for a device';
+    $('hint').textContent = s.device ? `Virtual monitor ${s.monitor} is on the device.` : 'Scan the code or open the address on your device. The first time, accept the certificate warning: it is yuxta\'s own.';
+    $('qr').innerHTML = s.qr;
+    $('url').textContent = s.url;
+    $('stats').textContent = s.stats ? `Measured: ${s.stats}` : '';
+  }
+  if (!busy) { $('toggle').disabled = false; $('toggle').textContent = running ? 'Stop' : 'Start'; }
+}
+
+async function refresh() {
+  try { render(await api('/api/status')); }
+  catch { $('state').textContent = 'The control page stopped; run yuxta gui again'; $('dot').className = 'dot'; $('toggle').disabled = true; }
+}
+
+$('toggle').onclick = async () => {
+  busy = true; showError('');
+  $('toggle').disabled = true;
+  $('toggle').textContent = running ? 'Stopping…' : 'Starting…';
+  try {
+    const r = await api(running ? '/api/stop' : '/api/start', 'POST');
+    if (!r.ok) showError(r.error);
+  } catch (e) { showError(String(e)); }
+  busy = false;
+  refresh();
+};
+
+$('check').onclick = async () => {
+  $('check').disabled = true; $('check').textContent = 'Checking…';
+  try { const r = await api('/api/doctor', 'POST'); $('report').textContent = r.report; $('report').hidden = false; }
+  catch (e) { showError(String(e)); }
+  $('check').disabled = false; $('check').textContent = 'Check this PC';
+};
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

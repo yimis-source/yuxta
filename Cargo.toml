@@ -19,6 +19,7 @@ yuxta-hyprland = { path = "crates/yuxta-hyprland" }
 yuxta-sway = { path = "crates/yuxta-sway" }
 yuxta-kde = { path = "crates/yuxta-kde" }
 yuxta-gnome = { path = "crates/yuxta-gnome" }
+yuxta-x11 = { path = "crates/yuxta-x11" }
 
 [profile.release]
 lto = "thin"

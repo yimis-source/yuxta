@@ -1,5 +1,6 @@
 mod desktop;
 mod doctor;
+mod gui;
 mod pipeline;
 mod record;
 mod session;
@@ -29,6 +30,8 @@ enum Command {
     Doctor,
     /// Show the active session, connected devices and latency
     Status,
+    /// Open a control page in the browser: start, stop, QR code and checks, no terminal needed
+    Gui,
     /// Development: record the virtual monitor into a raw H.264 file and print measurements
     #[command(hide = true)]
     Record {
@@ -111,5 +114,6 @@ fn main() -> ExitCode {
         Command::Down => report(Config::load().and_then(|c| session::down(&c))),
         Command::Pair => report(session::pair()),
         Command::Status => report(session::status()),
+        Command::Gui => report(gui::run()),
     }
 }

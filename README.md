@@ -106,7 +106,18 @@ Every frame gets the same share of the bitrate, so a keyframe, or the last frame
 
 Measured with a terminal full of small text at 2000x1200 and 20 Mbit/s, comparing what Chrome drew with the monitor itself: 38.7 dB without these passes, 51.9 dB with them. The passes are not new frames, so they are left out of the latency figures.
 
-On a real tablet over Wi-Fi, `yuxta status` reported, over 36 frames: captured to drawn 47.8 ms p50 and 132.2 ms p95, captured to arrived 26.6 ms p50, and a 14.0 ms network round trip. 36 frames is a short sample, so treat the p95 as rough. To measure it on yours: run `yuxta up`, open the address on the tablet, move something on the virtual monitor, and run `yuxta status`. If the device cannot keep up, it skips to the next keyframe instead of falling further behind.
+### On a real tablet over Wi-Fi
+
+A window dragged back and forth across the tablet's monitor for a minute, about 56 moves a second, so the picture never stops changing (about 3,800 frames, in 13 reports of 5 s each):
+
+| What | Result |
+| --- | --- |
+| Captured to drawn on the tablet, p50 | 39 to 41.5 ms in every report |
+| Captured to arrived on the tablet, p50 | about 20 ms |
+| Network round trip | 5 to 8 ms |
+| Frames shown | about 58 a second |
+
+The median held the same from the first report to the last. To measure it on yours: run `yuxta up`, open the address on the tablet, move something on the virtual monitor, and run `yuxta status`. If the device cannot keep up, it skips to the next keyframe instead of falling further behind.
 
 ## Desktops
 

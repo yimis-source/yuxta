@@ -90,9 +90,25 @@ pub fn cvt_reduced(width: u32, height: u32, hz: u32) -> (f64, [u32; 4], [u32; 4]
     (clock, [width, width + 48, width + 80, h_total], [height, height + 3, height + 3 + vsync, v_total])
 }
 
+/// Modes yuxta makes start with this, so it never removes anyone else's.
+const MODE_PREFIX: &str = "yuxta-";
+
 /// The made-up mode's name.
 fn mode_name(spec: &MonitorSpec) -> String {
-    format!("{}_{}x{}_{}", spec.name, spec.width, spec.height, spec.refresh_hz)
+    format!("{MODE_PREFIX}{}x{}-{}", spec.width, spec.height, spec.refresh_hz)
+}
+
+/// yuxta's own modes listed under `output` in `xrandr --query`.
+fn own_modes(query: &str, output: &str) -> Vec<String> {
+    query
+        .lines()
+        .skip_while(|l| !l.starts_with(&format!("{output} ")))
+        .skip(1)
+        .take_while(|l| l.starts_with(' '))
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|m| m.starts_with(MODE_PREFIX))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The virtual monitor on X11: a free output switched on with its own mode.
@@ -155,17 +171,7 @@ impl DisplayBackend for X11 {
             xrandr(&["--output", name, "--off"])?;
         }
         // Our modes on it, made by this or an earlier session.
-        let text = xrandr(&["--query"])?;
-        let modes: Vec<String> = text
-            .lines()
-            .skip_while(|l| !l.starts_with(&format!("{name} ")))
-            .skip(1)
-            .take_while(|l| l.starts_with(' '))
-            .filter_map(|l| l.split_whitespace().next())
-            .filter(|m| m.contains('_'))
-            .map(str::to_string)
-            .collect();
-        for mode in modes {
+        for mode in own_modes(&xrandr(&["--query"])?, name) {
             let _ = xrandr(&["--delmode", name, &mode]);
             let _ = xrandr(&["--rmmode", &mode]);
         }
@@ -338,13 +344,16 @@ DisplayPort-0 connected primary 1920x1080+0+0 (normal left inverted right x axis
    1920x1080     60.00*+
 HDMI-A-0 disconnected (normal left inverted right x axis y axis)
 DisplayPort-1 disconnected 2000x1200+1920+0 (normal left inverted right x axis y axis) 0mm x 0mm
-   YUXTA_2000x1200_60  60.00*
+   yuxta-2000x1200-60  60.00*
+   1920x1080_60.00  59.96
 ";
         let outputs = parse_query(text);
         assert_eq!(outputs.len(), 3);
         assert_eq!(outputs[0], Output { name: "DisplayPort-0".into(), connected: true, geometry: Some((0, 0, 1920, 1080)) });
         assert_eq!(outputs[1], Output { name: "HDMI-A-0".into(), connected: false, geometry: None });
         assert_eq!(outputs[2].geometry, Some((1920, 0, 2000, 1200)));
+        assert_eq!(own_modes(text, "DisplayPort-1"), ["yuxta-2000x1200-60"], "a mode the user made with cvt is left alone");
+        assert!(own_modes(text, "DisplayPort-0").is_empty());
     }
 
     #[test]

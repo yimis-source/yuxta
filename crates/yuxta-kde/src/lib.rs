@@ -7,7 +7,7 @@
 //! nothing behind.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
@@ -34,6 +34,8 @@ const BTN_RIGHT: u32 = 0x111;
 /// How long KWin may take to make or remove the monitor.
 const SETTLE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(20);
+/// How often the idle connection to KWin reads what KWin sent.
+const DRAIN_EVERY: Duration = Duration::from_secs(2);
 
 /// Whether this process runs inside a KDE Plasma session.
 pub fn in_session() -> bool {
@@ -122,7 +124,7 @@ fn not_offered(interface: &str) -> anyhow::Error {
 type Stream = (String, stream_v1::ZkdeScreencastStreamUnstableV1, u32);
 
 pub struct Kde {
-    inner: Mutex<(Session, Vec<Stream>)>,
+    inner: Arc<Mutex<(Session, Vec<Stream>)>>,
 }
 
 impl Kde {
@@ -133,7 +135,22 @@ impl Kde {
         if let Err(e) = ensure_desktop_file() {
             eprintln!("yuxta: could not write the desktop file KWin needs: {e:#}");
         }
-        Ok(Self { inner: Mutex::new((Session::connect()?, Vec::new())) })
+        let inner = Arc::new(Mutex::new((Session::connect()?, Vec::new())));
+        // KWin keeps sending output changes: read them, or they pile up until KWin drops the connection and the monitor with it.
+        let weak = Arc::downgrade(&inner);
+        std::thread::Builder::new()
+            .name("yuxta-kwin".into())
+            .spawn(move || {
+                while let Some(inner) = weak.upgrade() {
+                    if inner.lock().unwrap().0.roundtrip().is_err() {
+                        return;
+                    }
+                    drop(inner);
+                    std::thread::sleep(DRAIN_EVERY);
+                }
+            })
+            .context("starting the KWin thread")?;
+        Ok(Self { inner })
     }
 }
 

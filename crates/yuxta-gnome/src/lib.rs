@@ -133,24 +133,31 @@ pub struct RemoteInput {
     size: (u32, u32),
 }
 
+impl RemoteInput {
+    /// One call on the session, straight on the connection: a proxy per touch
+    /// would cost extra D-Bus round trips every time.
+    fn notify<B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType>(&self, method: &str, body: &B) -> anyhow::Result<()> {
+        self.bus.call_method(Some(BUS), self.session.as_str(), Some("org.gnome.Mutter.RemoteDesktop.Session"), method, body)?;
+        Ok(())
+    }
+}
+
 impl InputBackend for RemoteInput {
     fn send(&mut self, event: InputEvent) -> anyhow::Result<()> {
-        let proxy = Proxy::new(&self.bus, BUS, self.session.as_str(), "org.gnome.Mutter.RemoteDesktop.Session")?;
-        let () = match event {
+        match event {
             InputEvent::Move { x, y } => {
                 let px = x.clamp(0.0, 1.0) * f64::from(self.size.0.max(1) - 1);
                 let py = y.clamp(0.0, 1.0) * f64::from(self.size.1.max(1) - 1);
-                proxy.call("NotifyPointerMotionAbsolute", &(self.stream.as_str(), px, py))?
+                self.notify("NotifyPointerMotionAbsolute", &(self.stream.as_str(), px, py))
             }
             InputEvent::Button { button, pressed } => {
                 let code = match button {
                     Button::Left => BTN_LEFT,
                     Button::Right => BTN_RIGHT,
                 };
-                proxy.call("NotifyPointerButton", &(code, pressed))?
+                self.notify("NotifyPointerButton", &(code, pressed))
             }
-            InputEvent::Scroll { dx, dy } => proxy.call("NotifyPointerAxis", &(dx, dy, AXIS_SOURCE_FINGER))?,
-        };
-        Ok(())
+            InputEvent::Scroll { dx, dy } => self.notify("NotifyPointerAxis", &(dx, dy, AXIS_SOURCE_FINGER)),
+        }
     }
 }

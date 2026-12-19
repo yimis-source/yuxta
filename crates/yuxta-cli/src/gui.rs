@@ -9,7 +9,7 @@
 //! The token never goes on a command line, where other users could read it.
 //! It stops on its own a minute after the page was last open.
 
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use yuxta_core::Config;
+use yuxta_transport::cert::write_private;
+use yuxta_transport::same_token;
 
 use crate::session::Session;
 
@@ -45,11 +47,6 @@ fn parse_request(head: &str) -> Option<Request> {
     let token = query.split('&').find_map(|kv| kv.strip_prefix("t=")).unwrap_or_default().to_string();
     let host = lines.find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("host")).map(|(_, v)| v.trim().to_string()))?;
     Some(Request { method, path: path.to_string(), token, host })
-}
-
-/// Compares in time that does not depend on where the strings differ.
-fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn log_path() -> anyhow::Result<PathBuf> {
@@ -122,12 +119,13 @@ impl Gui {
 
     fn handle(&mut self, stream: &mut TcpStream) -> anyhow::Result<()> {
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-        let mut reader = BufReader::new(stream.try_clone()?);
+        // `take` bounds the head, so a line that never ends cannot grow memory.
+        let mut reader = BufReader::new(stream.try_clone()?.take(16 * 1024));
         let mut head = String::new();
-        while reader.read_line(&mut head)? > 2 && head.len() < 16 * 1024 {}
+        while reader.read_line(&mut head)? > 2 {}
         let Some(req) = parse_request(&head) else { return respond(stream, "400 Bad Request", "text/plain", "bad request") };
         let hosts = [format!("127.0.0.1:{}", self.port), format!("localhost:{}", self.port)];
-        if !hosts.contains(&req.host) || !same(&req.token, &self.token) {
+        if !hosts.contains(&req.host) || !same_token(&req.token, &self.token) {
             return respond(stream, "403 Forbidden", "text/plain", "open the address `yuxta gui` printed");
         }
         let reply = |result: anyhow::Result<()>| match result {
@@ -164,16 +162,6 @@ fn respond(stream: &mut TcpStream, status: &str, kind: &str, body: &str) -> anyh
     Ok(())
 }
 
-/// Writes `text` to `path`, readable by you only.
-fn write_private(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    std::fs::create_dir_all(path.parent().context("bad path")?)?;
-    let _ = std::fs::remove_file(path);
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).with_context(|| format!("writing {}", path.display()))?;
-    file.write_all(text.as_bytes())?;
-    Ok(())
-}
-
 fn qr_svg(text: &str) -> String {
     qrcode::QrCode::new(text).map(|c| c.render::<qrcode::render::svg::Color<'_>>().min_dimensions(240, 240).quiet_zone(true).build()).unwrap_or_default()
 }
@@ -187,7 +175,9 @@ pub fn run() -> anyhow::Result<()> {
     println!("Yuxta's control page: {url}");
     // Other users can read a command line, so the browser gets a private file that forwards to the address.
     let opener = log_path()?.with_file_name("gui.html");
-    write_private(&opener, &format!("<!DOCTYPE html><meta charset=utf-8><title>Yuxta</title><script>location.replace({:?})</script>", url))?;
+    std::fs::create_dir_all(opener.parent().context("bad path")?)?;
+    let _ = std::fs::remove_file(&opener);
+    write_private(&opener, format!("<!DOCTYPE html><meta charset=utf-8><title>Yuxta</title><script>location.replace({:?})</script>", url).as_bytes())?;
     if Command::new("xdg-open").arg(&opener).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_err() {
         println!("Open it in your browser.");
     }
@@ -232,18 +222,10 @@ mod tests {
     fn opener_is_private() {
         use std::os::unix::fs::PermissionsExt as _;
         let path = std::env::temp_dir().join(format!("yuxta-gui-test-{}", std::process::id())).join("gui.html");
-        write_private(&path, "x").unwrap();
-        write_private(&path, "y").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_private(&path, b"y").unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "y");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn tokens_compare_exactly() {
-        assert!(same("abcd", "abcd"));
-        assert!(!same("abcd", "abce"));
-        assert!(!same("abc", "abcd"));
-        assert!(!same("", "a"));
     }
 }

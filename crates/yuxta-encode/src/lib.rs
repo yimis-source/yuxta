@@ -327,7 +327,12 @@ impl H264 {
             }
             check(ff::av_frame_make_writable(self.picture), "reusing the picture")?;
             let needed = frame.stride as usize * frame.height as usize;
-            if frame.data.len() < needed || frame.width != (*self.picture).width as u32 || frame.height != (*self.picture).height as u32 {
+            // sws_scale reads width * 4 bytes of every row: a shorter stride would read past the end.
+            if frame.data.len() < needed
+                || (frame.stride as usize) < frame.width as usize * 4
+                || frame.width != (*self.picture).width as u32
+                || frame.height != (*self.picture).height as u32
+            {
                 bail!("frame size changed to {}x{}", frame.width, frame.height);
             }
             let src = [frame.data.as_ptr(), ptr::null(), ptr::null(), ptr::null()];

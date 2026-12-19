@@ -13,7 +13,7 @@ pub mod h264;
 use std::io::{ErrorKind, Read as _, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,11 @@ const DEAD_AFTER: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 16;
 /// Of those, how many one address may hold.
 const MAX_PER_ADDRESS: usize = 4;
+/// Largest scroll one message may ask for, in pixels: more than any swipe,
+/// small enough that no backend turns it into endless wheel clicks.
+const MAX_SCROLL: f64 = 1000.0;
+/// Touch events waiting for the desktop; past this, new ones are dropped.
+const INPUT_QUEUE: usize = 256;
 /// How long the connection loop waits for video before checking for input.
 const POLL: Duration = Duration::from_millis(2);
 
@@ -74,7 +79,7 @@ struct Shared {
     /// The `config` message, once the first keyframe told us the codec.
     config: Mutex<Option<String>>,
     next_id: AtomicU64,
-    input: Sender<InputEvent>,
+    input: SyncSender<InputEvent>,
     size: (u32, u32),
     /// The device's latest latency report, as `yuxta status` shows it.
     latency: Mutex<Option<String>>,
@@ -93,7 +98,7 @@ pub fn new_token() -> anyhow::Result<String> {
 }
 
 /// Compares in time independent of where the strings differ.
-fn same_token(a: &str, b: &str) -> bool {
+pub fn same_token(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -103,7 +108,7 @@ impl Server {
     /// from the device come out of the returned receiver.
     pub fn start(addr: SocketAddr, token: String, tls: Arc<rustls::ServerConfig>, size: (u32, u32)) -> anyhow::Result<(Self, Receiver<InputEvent>)> {
         let listener = TcpListener::bind(addr).with_context(|| format!("listening on {addr}"))?;
-        let (input, events) = std::sync::mpsc::channel();
+        let (input, events) = sync_channel(INPUT_QUEUE);
         let shared = Arc::new(Shared {
             token,
             client: Mutex::new(None),
@@ -393,7 +398,8 @@ fn pump(ws: &mut WebSocket<Tls>, rx: &Receiver<Message>, shared: &Shared) -> any
                     match msg {
                         Message::Text(text) => {
                             if let Some(event) = parse_input(&text) {
-                                let _ = shared.input.send(event);
+                                // A desktop that falls behind loses touches rather than memory.
+                                let _ = shared.input.try_send(event);
                             } else if text.as_str() == "keyframe" {
                                 shared.keyframe_wanted.store(true, Ordering::Relaxed);
                             } else if let Some(client_ms) = text.strip_prefix("t ").and_then(|t| t.parse::<f64>().ok()) {
@@ -469,7 +475,7 @@ pub fn parse_input(text: &str) -> Option<InputEvent> {
             };
             Some(InputEvent::Button { button, pressed: kind == "d" })
         }
-        "s" => Some(InputEvent::Scroll { dx: num()?, dy: num()? }),
+        "s" => Some(InputEvent::Scroll { dx: num()?.clamp(-MAX_SCROLL, MAX_SCROLL), dy: num()?.clamp(-MAX_SCROLL, MAX_SCROLL) }),
         _ => None,
     }
 }
@@ -527,6 +533,7 @@ mod tests {
         assert_eq!(parse_input("d l"), Some(InputEvent::Button { button: yuxta_core::Button::Left, pressed: true }));
         assert_eq!(parse_input("u r"), Some(InputEvent::Button { button: yuxta_core::Button::Right, pressed: false }));
         assert_eq!(parse_input("s 0 -12.5"), Some(InputEvent::Scroll { dx: 0.0, dy: -12.5 }));
+        assert_eq!(parse_input("s 1e300 -1e300"), Some(InputEvent::Scroll { dx: MAX_SCROLL, dy: -MAX_SCROLL }));
         assert_eq!(parse_input("m NaN 1"), None);
         assert_eq!(parse_input("d x"), None);
         assert_eq!(parse_input("rm -rf"), None);

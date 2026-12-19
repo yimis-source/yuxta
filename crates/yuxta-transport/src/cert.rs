@@ -37,8 +37,9 @@ pub fn server_config(ip: IpAddr) -> anyhow::Result<Arc<rustls::ServerConfig>> {
     Ok(Arc::new(config))
 }
 
-/// Writes a file only its owner can read.
-fn write_private(path: &std::path::Path, data: &[u8]) -> anyhow::Result<()> {
+/// Writes a file only its owner can read. An existing file keeps its
+/// permissions, so remove it first when they may differ.
+pub fn write_private(path: &std::path::Path, data: &[u8]) -> anyhow::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let mut file =

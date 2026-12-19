@@ -52,7 +52,13 @@ pub fn record(config: &Config, file: &Path, seconds: u64, software: bool, memory
         let (mut encode_ms, mut latency_ms, mut bytes, mut keyframes) = (Vec::new(), Vec::new(), 0usize, 0usize);
         let (start, cpu_start) = (Instant::now(), cpu_seconds());
         while start.elapsed() < Duration::from_secs(seconds) {
-            let frame = capture.frames.recv().context("the capture thread stopped")??;
+            // A still monitor sends nothing: stop on time all the same.
+            let left = Duration::from_secs(seconds).saturating_sub(start.elapsed());
+            let frame = match capture.frames.recv_timeout(left) {
+                Ok(frame) => frame?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => anyhow::bail!("the capture thread stopped"),
+            };
             let t = Instant::now();
             if let Some(p) = frame.encode(&mut encoder)? {
                 encode_ms.push(t.elapsed().as_secs_f64() * 1000.0);

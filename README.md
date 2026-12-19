@@ -2,6 +2,10 @@
 
 **Your tablet, to one side.** [yimis-source.github.io/yuxta](https://yimis-source.github.io/yuxta/)
 
+![yuxta up prints a QR code, the tablet shows the virtual monitor, yuxta down turns it off](docs/demo.gif)
+
+The tablet screen in the demo is a real recording of the virtual monitor. [Watch it as video](https://yimis-source.github.io/yuxta/#demo).
+
 Yuxta turns any device with a browser (a tablet, a phone, another computer) into a real extended monitor for a Linux PC. Run one command on the PC, open the link or scan the QR code on the device, and you see and control the virtual monitor by touch. Nothing is installed on the device.
 
 > **Status: 0.3.1.** Hyprland, Sway, KDE Plasma and GNOME on Wayland, plus experimental X11. `yuxta gui` works without a terminal. Every command works on Hyprland and has been used on a real tablet; see [Desktops](#desktops) for how each one was tested, and [Performance](#performance) for what was measured.

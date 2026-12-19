@@ -7,6 +7,17 @@
 <meta name="description" content="Turn any device with a browser into a real extended monitor for Linux. One command on the PC, nothing to install on the device.">
 <meta name="theme-color" content="#f6f8fb">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://yimis-source.github.io/yuxta/">
+<meta property="og:title" content="Yuxta. Your tablet, to one side.">
+<meta property="og:description" content="Turn any device with a browser into a real extended monitor for Linux. One command on the PC, nothing to install on the device.">
+<meta property="og:image" content="https://yimis-source.github.io/yuxta/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A PC running yuxta up with a QR code, next to a tablet showing the virtual monitor">
+<meta property="og:video" content="https://yimis-source.github.io/yuxta/demo.mp4">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://yimis-source.github.io/yuxta/og.jpg">
 <style>
 :root {
   --bg: #f6f8fb;
@@ -46,6 +57,9 @@ nav .btn { padding: 9px 18px; font-size: 15px; }
 
 main { display: grid; gap: var(--gap); padding: var(--gap); }
 .panel { background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+.demo { margin-top: var(--gap); padding: 24px; background: #0b0d12; }
+.demo video { display: block; width: 100%; height: auto; border-radius: calc(var(--radius) - 12px); }
+.demo p { margin: 14px 4px 0; color: #8a92a6; font-size: 14px; }
 
 .hero { display: grid; grid-template-columns: minmax(360px, 0.9fr) 1.1fr; gap: var(--gap); min-height: min(860px, calc(100vh - 70px)); }
 .hero-copy { display: flex; flex-direction: column; justify-content: center; padding: 64px; }
@@ -227,6 +241,12 @@ Device connected. <span class="caret"></span></pre>
     </div>
   </section>
 
+  <section class="panel demo" id="demo" aria-label="Demo video">
+    <video src="demo.mp4" poster="demo-poster.jpg" autoplay muted loop playsinline preload="metadata"
+      aria-label="yuxta up prints a QR code; the tablet wakes up showing the virtual monitor; yuxta down turns it off"></video>
+    <p>The tablet screen is a real recording of the virtual monitor, the same pixels the tablet receives.</p>
+  </section>
+
   <section class="features" id="how">
     <article class="panel feature">
       <div class="demo" aria-hidden="true">
@@ -329,6 +349,13 @@ document.querySelectorAll(".copy").forEach(function (button) {
     });
   });
 });
+</script>
+<script>
+  // No autoplay for people who asked the system for less motion.
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const v = document.querySelector(".demo video");
+    v.removeAttribute("autoplay"); v.pause(); v.controls = true;
+  }
 </script>
 </body>
 </html>

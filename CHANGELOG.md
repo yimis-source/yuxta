@@ -2,12 +2,28 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.3.0 - 2026-12-19
+
+Experimental X11, and a control page for people who do not use a terminal.
 
 ### Added
 
 - X11, experimental: the virtual monitor is a video output with nothing plugged in, switched on by `xrandr` with a mode computed as `cvt -r` does; capture through MIT-SHM when DAMAGE reports a change, touch through XTEST. Works with the drivers that allow it (amdgpu, intel); `yuxta doctor` names the free output. Capture and touch tested on a full Xwayland server (58 fps, exact pointer); switching on an output is not tested yet.
 - `yuxta gui`: a control page in the browser for people who do not use a terminal, with start and stop, the QR code, whether a device is connected, the measurements and the checks of `yuxta doctor`. It listens on 127.0.0.1 behind a random token and closes a minute after the page. The package adds Yuxta to the applications menu.
+
+### Security
+
+- Scroll from the device is limited to 1000 px per message. A message such as `s 0 1e300` made X11 send about two billion wheel clicks and froze the desktop.
+- The queue of touches from the device has a limit: a slow desktop drops touches instead of using more and more memory.
+- The encoder refuses a frame whose rows are shorter than the picture is wide, instead of reading past the end of the frame.
+- `yuxta gui` reads at most 16 KiB of a request, and opens the browser through a private file so its token never appears on a command line other users can read.
+
+### Fixed
+
+- On X11, `yuxta down` removes only the modes yuxta made (`yuxta-…`), never one the user made, such as `cvt`'s `1920x1080_60.00`.
+- On KDE Plasma, yuxta reads its connection to KWin every 2 s, so KWin's messages cannot pile up until it drops the connection and the monitor with it.
+- On GNOME, touch goes straight to the remote desktop session instead of through a new D-Bus proxy each time.
+- `yuxta record --seconds N` stops on time when the monitor is still.
 
 ## 0.2.0 - 2026-12-19
 

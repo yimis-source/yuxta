@@ -1,7 +1,6 @@
 //! `yuxta gui`: a control page in the browser, for people who would rather
-//! not use a terminal. It only drives the same commands: a start button
-//! runs `yuxta up` in the background, stop runs `yuxta down`, and the page
-//! shows the session's address, QR code and measurements.
+//! not use a terminal. Start and stop use the CLI. The private session
+//! bridge carries the local preview, device status and mode changes.
 //!
 //! It listens on 127.0.0.1 only. Any web page could send requests there, so
 //! every call needs a random token from the address that was opened, and
@@ -32,6 +31,8 @@ struct Request {
     path: String,
     token: String,
     host: String,
+    session: String,
+    mirror: bool,
 }
 
 /// The request line and the headers yuxta reads; the body is never needed.
@@ -43,13 +44,19 @@ fn parse_request(head: &str) -> Option<Request> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let token = query.split('&').find_map(|kv| kv.strip_prefix("t=")).unwrap_or_default().to_string();
     let host = lines.find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("host")).map(|(_, v)| v.trim().to_string()))?;
-    Some(Request { method, path: path.to_string(), token, host })
+    let session = query.split('&').find_map(|kv| kv.strip_prefix("session=")).unwrap_or_default().to_owned();
+    let mirror = query.split('&').any(|kv| kv == "mode=mirror");
+    Some(Request { method, path: path.to_string(), token, host, session, mirror })
 }
 
 struct Gui {
     token: String,
     port: u16,
     up: Option<Child>,
+}
+
+fn session_token(s: &Session) -> anyhow::Result<&str> {
+    s.url.split_once("?t=").map(|(_, t)| t).filter(|t| !t.is_empty()).context("session is starting")
 }
 
 impl Gui {
@@ -60,24 +67,31 @@ impl Gui {
         }
         let desktop = crate::desktop::detect().map_or("none found", |d| d.name());
         match Session::current().ok().flatten() {
-            Some(s) => serde_json::json!({
-                "running": true,
-                "starting": s.url.is_empty(),
-                "monitor": s.monitor,
-                "url": s.url,
-                "qr": if s.url.is_empty() { String::new() } else { qr_svg(&s.url) },
-                "device": s.device == "connected",
-                "stats": s.stats,
-                "desktop": desktop,
-            }),
+            Some(s) => {
+                let devices = session_token(&s).and_then(|token| crate::control::request(token, "/devices"));
+                serde_json::json!({
+                    "control_error": devices.as_ref().err().map(|e| format!("{e:#}")),
+                    "devices": devices.unwrap_or_else(|_|serde_json::json!([])),
+                    "running": true,
+                    "starting": s.url.is_empty(),
+                    "monitor": s.monitor,
+                    "url": s.url,
+                    "qr": if s.url.is_empty() { String::new() } else { qr_svg(&s.url) },
+                    "device": s.device != "none",
+                    "mode":s.mode,
+                    "video":s.video,
+                    "stats": s.stats,
+                    "desktop": desktop,
+                })
+            }
             None => serde_json::json!({ "running": false, "desktop": desktop }),
         }
     }
 
     /// Starts `yuxta up` in the background, unless it runs already.
-    fn start(&mut self) -> anyhow::Result<()> {
+    fn start(&mut self, mirror: bool) -> anyhow::Result<()> {
         if Session::current()?.is_none() {
-            self.up = Some(crate::session::spawn_up(&["up".into(), "--foreground".into()])?);
+            self.up = Some(crate::session::spawn_up(&[if mirror { "mirror" } else { "up" }.into(), "--foreground".into()])?);
         }
         Ok(())
     }
@@ -93,15 +107,35 @@ impl Gui {
         if !hosts.contains(&req.host) || !same_token(&req.token, &self.token) {
             return respond(stream, "403 Forbidden", "text/plain", "open the address `yuxta gui` printed");
         }
+        let new_api = matches!(req.path.as_str(), "/decoder.js" | "/preview/1" | "/preview/2")
+            || req.path.starts_with("/api/mode/")
+            || req.path.starts_with("/api/route/");
+        if new_api && !Session::current()?.as_ref().and_then(|s| session_token(s).ok()).is_some_and(|t| same_token(t, &req.session)) {
+            return respond(stream, "403 Forbidden", "text/plain", "session changed, refresh the page");
+        }
         let reply = |result: anyhow::Result<()>| match result {
             Ok(()) => serde_json::json!({ "ok": true }),
             Err(e) => serde_json::json!({ "ok": false, "error": format!("{e:#}") }),
         };
         match (req.method.as_str(), req.path.as_str()) {
+            ("GET", "/decoder.js") => respond(stream, "200 OK", "text/javascript; charset=utf-8", yuxta_transport::DECODER_JS),
+            ("GET", path @ ("/preview/1" | "/preview/2")) => crate::control::preview(stream, &req.session, path, &head),
+            ("POST", path) if new_api => {
+                let body = crate::control::request(&req.session, path).unwrap_or_else(|e| reply(Err(e)));
+                respond(stream, "200 OK", "application/json", &body.to_string())
+            }
             ("GET", "/") => respond(stream, "200 OK", "text/html; charset=utf-8", PAGE),
             ("GET", "/api/status") => respond(stream, "200 OK", "application/json", &self.status().to_string()),
             ("POST", "/api/start") => {
-                let body = reply(self.start());
+                let body = reply(self.start(req.mirror));
+                respond(stream, "200 OK", "application/json", &body.to_string())
+            }
+            ("POST", path) if path.starts_with("/api/quality/") => {
+                let body = reply((|| {
+                    let mut fields = path.trim_start_matches("/api/quality/").split('/');
+                    let mut number = || -> anyhow::Result<u32> { Ok(fields.next().context("missing quality setting")?.parse()?) };
+                    crate::session::quality(yuxta_core::protocol::Quality { bitrate_kbps: number()?, scale_percent: number()?, fps: number()? })
+                })());
                 respond(stream, "200 OK", "application/json", &body.to_string())
             }
             ("POST", "/api/stop") => {
@@ -178,7 +212,17 @@ mod tests {
     #[test]
     fn requests_are_read() {
         let r = parse_request("POST /api/start?t=abc HTTP/1.1\r\nHost: 127.0.0.1:5000\r\nOrigin: x\r\n\r\n").unwrap();
-        assert_eq!(r, Request { method: "POST".into(), path: "/api/start".into(), token: "abc".into(), host: "127.0.0.1:5000".into() });
+        assert_eq!(
+            r,
+            Request {
+                method: "POST".into(),
+                path: "/api/start".into(),
+                token: "abc".into(),
+                host: "127.0.0.1:5000".into(),
+                session: String::new(),
+                mirror: false
+            }
+        );
         assert_eq!(parse_request("GET / HTTP/1.1\r\n\r\n"), None, "no Host, no answer");
         assert_eq!(parse_request("GET /?x=1&t=zz HTTP/1.1\r\nhost: localhost:1\r\n").unwrap().token, "zz");
     }

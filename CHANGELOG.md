@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- Mirror active outputs and control the desktop through local IPC.
+- Share one stream across viewers with keyboard, mouse, pen and touch input.
+- Change stream quality live from the device or desktop GUI.
+- Select profiles at connection time and run lifecycle and idle hooks.
+- Carry optional audio and video over protocol v1, advertise sessions through Avahi and connect through ADB reverse.
+
+### Fixed
+
+- The GUI recognizes an exited child while waiting for shutdown.
+
 ## 0.3.1 - 2026-12-19
 
 ### Changed

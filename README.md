@@ -8,7 +8,7 @@ The tablet screen in the demo is a real recording of the virtual monitor. [Watch
 
 Yuxta turns any device with a browser (a tablet, a phone, another computer) into a real extended monitor for a Linux PC. Run one command on the PC, open the link or scan the QR code on the device, and you see and control the virtual monitor by touch. Nothing is installed on the device.
 
-> **Status: 0.3.1.** Hyprland, Sway, KDE Plasma and GNOME on Wayland, plus experimental X11. `yuxta gui` works without a terminal. Every command works on Hyprland and has been used on a real tablet; see [Desktops](#desktops) for how each one was tested, and [Performance](#performance) for what was measured.
+> **Experimental branch based on 0.3.1.** Hyprland, Sway, KDE Plasma and GNOME on Wayland, plus experimental X11. `yuxta gui` works without a terminal. For the original release, see [Desktops](#desktops) for how each one was tested, and [Performance](#performance) for what was measured.
 
 ## Requirements
 
@@ -16,7 +16,7 @@ Yuxta turns any device with a browser (a tablet, a phone, another computer) into
 - PipeWire, on KDE Plasma and GNOME.
 - FFmpeg (for VA-API and libx264 encoding).
 - A GPU with VA-API H.264 encoding (AMD or Intel). Software encoding is the fallback.
-- The PC and the device on the same local network.
+- The PC and device on the same local network, or an Android USB data cable and Android platform-tools.
 - On the device: a browser with WebCodecs H.264 decoding, such as a recent Chrome or Edge (only Chrome has been tested). The screen stays on while it shows the monitor, where the browser supports it.
 
 ## Install
@@ -24,6 +24,7 @@ Yuxta turns any device with a browser (a tablet, a phone, another computer) into
 From source:
 
 ```sh
+(cd web && npm ci)
 cargo build --release
 install -Dm755 target/release/yuxta ~/.local/bin/yuxta
 ```
@@ -42,11 +43,14 @@ An AUR package is coming.
 | Command | What it does |
 |---|---|
 | `yuxta up` | Creates the virtual monitor, starts streaming in the background and shows the URL and QR code; `--foreground` keeps it in the terminal until Ctrl+C |
+| `yuxta mirror [output]` | Shares an active output with the same streaming options as up |
+| `yuxta adb` | Starts a USB-only session for Android |
+| `yuxta ipc` | Controls the local desktop from the CLI or a hook |
 | `yuxta down` | Stops everything and removes the virtual monitor |
 | `yuxta pair` | Shows the running session's address and QR code again |
 | `yuxta doctor` | Checks the compositor, dependencies, GPU, firewall and network, with a fix for each problem |
 | `yuxta status` | Shows the active session, connected devices and latency |
-| `yuxta gui` | Opens a control page in the browser, for use without a terminal: start and stop, the QR code, the measurements and the checks. The package also adds Yuxta to the applications menu |
+| `yuxta gui` | Opens the local control center with preview, mode switching, device routing, input test, pairing and PC checks. The package also adds Yuxta to the applications menu |
 
 ## Configuration
 
@@ -61,16 +65,81 @@ position = "auto-right"
 bitrate_kbps = 20000
 port = 7420
 disconnect_timeout_s = 300
+max_devices = 1
+audio = false
+discovery = false
 ```
+
+### Control center
+
+Run `yuxta gui` to start a session or manage one already running. To try two devices, set `max_devices = 2` in the configuration or run `yuxta up --max-devices 2` first. Open the control page in a browser with WebCodecs H.264 support.
+
+- **Mirror** duplicates an active connector. **Extend 1** creates one virtual monitor. **Extend 2** adds a second with the same size and refresh rate. Hyprland and Sway 1.8+ support live changes. On Sway 1.7 Extend 2 is unavailable and a single headless monitor can remain until Sway restarts.
+- On KDE Plasma, GNOME and X11, stop the session and choose **Mirror** or **Default mode** before starting again. These backends support a single source. A restart changes the pairing link.
+- The read-only **Live preview** works without a paired device and uses no device slot. With profiles, choose a mode to use global settings immediately or let the first device select the initial profile. In Extend 2 the preview selector changes only what you see locally.
+- Under **Devices & input test**, select a monitor for each device. Viewers keep their connections. Returning to one output moves everyone to monitor 1. Bringing back the second restores assignments for connected devices. The last input and its receipt time confirm delivery to the server. Text content stays hidden. Check the desktop itself to verify the application received the input.
+
+### Share and control a session
+
+- Use `yuxta mirror DP-1` for an existing connector. Omitting the name selects the first active output after filtering common virtual names. Specify a name on nested desktops or when the choice matters. Stopping a mirror leaves the output enabled.
+- `yuxta up --max-devices 3` lets three viewers share one output. The default of one keeps reconnect takeover. At larger limits a full session turns new viewers away. Each viewer has separate gesture, held-key and button state. The desktop still has one cursor and keyboard focus.
+- Open **Controls** on the device for the keyboard, absolute or relative mouse and shared video settings. In `yuxta gui`, use **Apply to all devices**. Both send bitrate (500–200000 kbit/s), scale (25–100%) and target fps (1–240) together. Scaling changes the stream size, leaving desktop geometry intact. Capture and display refresh limit actual fps.
+- For pressure and tilt use `YUXTA_TABLET=1 yuxta up` with access to `/dev/uinput` and map **Yuxta pen** in the compositor. Otherwise pen contact becomes a pointer drag. X11 and KWin text entry assumes US ASCII. See [browser controls](web/README.md).
+- `--audio` sends the default sink's audio via `parec` from PulseAudio or pipewire-pulse. Tap **Enable sound** for playback. Every v1 viewer receives PCM when audio is on, including muted viewers. Audio and video share the socket without precise lip sync.
+- `--discovery` requires `avahi-publish-service` and avahi-daemon. It advertises `_yuxta._tcp` on the LAN with version and TLS flags. Pair separately for the secret link.
+- `yuxta adb` is shorthand for `yuxta up --usb`. Connect one Android device, enable USB debugging and accept the authorization prompt. Open the printed loopback HTTPS link on the device. The server uses `adb reverse` and skips discovery. See the [USB test and Android plan](docs/apk-plan.md) and [wire protocol](docs/protocol-v1.md).
+
+### Profiles and hooks
+
+Append any of these sections to the configuration. With profiles present, `yuxta up` publishes the QR first. The first authenticated viewer selects the initial mode and stream settings by case-insensitive device name substring, in file order. A missing or empty `device` matches all. Unmatched viewers get the usual extension. Without profiles the monitor starts immediately as before. Explicit `yuxta mirror` bypasses initial profile selection.
+
+```toml
+[hooks]
+on_session_up = ['notify-send "Yuxta" "Ready on $YUXTA_MONITOR"']
+on_device_connect = ['notify-send "Yuxta" "$YUXTA_DEVICE connected"']
+on_device_disconnect = ['notify-send "Yuxta" "$YUXTA_DEVICE disconnected"']
+on_idle = ['notify-send "Yuxta" "Idle timeout"']
+on_session_down = ['notify-send "Yuxta" "Stopped"']
+on_error = ['notify-send "Yuxta error" "$YUXTA_ERROR"']
+
+[[profiles]]
+name = "Desk tablet"
+device = "tablet"
+mode = "extend"
+output = "2" # preferred monitor when Extend 2 is active
+width = 1600
+height = 1000
+refresh_hz = 60
+position = "auto-right"
+bitrate_kbps = 16000
+encoder = "auto"
+
+[[profiles]]
+name = "Presenter"
+device = "phone"
+mode = "mirror"
+output = "DP-1"
+encoder = "x264"
+```
+
+Use the device name field in **Controls** to set the label for future sessions, or append `&device=Tablet` to the pairing URL. By default the browser derives a label from its platform. Initial settings persist across reconnects until changed in the control center. For each device, an extension profile can prefer `output = "1"` (default) or `output = "2"`. A manual assignment lasts for that connection. A mirror profile uses `output` for a connector name. Encoder choices are `auto` (VA-API with software fallback), `vaapi` and `x264`. A mirror uses the output's geometry. The last disconnect arms `disconnect_timeout_s` (default 300, zero disables it). Reconnecting cancels the timer. Expiry queues `on_idle` and stops the session.
+
+Hooks run in order via `/bin/sh -c` as the desktop user. For example, to move the focused window on Hyprland or Sway, set `on_device_connect = ['yuxta ipc move-window "$YUXTA_MONITOR"']`. See [desktop IPC coverage](docs/adding-a-backend.md) for workspace assignment, scale, transform and native commands.
+
+Hooks receive `YUXTA_EVENT`, `YUXTA_DEVICE`, `YUXTA_DEVICE_ID`, `YUXTA_PROFILE`, `YUXTA_MODE`, `YUXTA_MONITOR`, `YUXTA_WIDTH`, `YUXTA_HEIGHT`, `YUXTA_RESOLUTION` and `YUXTA_ERROR`. Device names are untrusted. Quote expansions and never evaluate them as shell code. Keep commands short. The worker queues up to 128 events and waits up to three seconds at exit. Session errors and optional service failures trigger `on_error`. Hook failures go to the log without triggering further hooks.
 
 ## Security
 
 - A new random token for every session; connections without it are refused.
 - Listens only on the local network address, never on the internet.
-- One device at a time by default.
+- Anyone holding the link can view the output, send keyboard input to the focused window, control the pointer and change shared quality. Relative mouse motion can cross outputs. Only share the link with trusted devices.
 - Always over TLS, with a self-signed certificate made for your local address on first use and kept, with its private key readable only by you, in `~/.local/share/yuxta/`. Browsers need a secure page for the video decoder and the app install, so there is no plain-HTTP mode. The first time, the browser warns about the certificate; accept it once.
 
 See [SECURITY.md](SECURITY.md) to report a vulnerability.
+
+## Experimental verification
+
+Two headless Chrome viewers on the same host received a 960×640 Xvfb mirror, then switched live to 480×320, x264 at 3500 kbit/s and a target of 25 fps with audio enabled. The desktop alternated solid colors roughly every 100 ms. In one short `yuxta status` sample, viewer 1 reported 4.5 ms p50 and 6.4 ms p95 over 51 frames, viewer 2 reported 4.8 ms p50 and 6.2 ms p95 over 52 frames. X11 timestamps the frame after the shared memory copy and the browser measures through canvas draw. This synthetic check excludes physical display, USB and Wi-Fi latency.
 
 ## Performance
 
@@ -136,8 +205,8 @@ On X11 there is no such thing as a virtual monitor, so yuxta switches on a video
 ## Known limitations
 
 - On KDE Plasma and GNOME frames go through memory, not straight from the GPU as on Hyprland and Sway, which costs more CPU.
-- On Hyprland, a drag on the tablet does not move tiled windows: Hyprland moves them with Super and drag, and the tablet has no Super key yet.
-- No pen pressure, audio, USB connection or shared clipboard yet (planned for 0.4).
+- On Hyprland, moving a tiled window requires the configured modifier while dragging. The device OS may intercept shortcuts.
+- No shared clipboard in the viewer. Physical Android USB performance and tablet pressure on real hardware remain unverified.
 - Only one tablet has been measured so far; figures from other devices are welcome in an issue.
 
 ## Documentation

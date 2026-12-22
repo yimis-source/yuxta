@@ -4,6 +4,10 @@
 //! others. With version 1 the position is mapped into the monitor's
 //! rectangle of the whole layout instead. No root and no uinput needed.
 
+mod devices;
+mod keyboard;
+pub use devices::Devices;
+
 use anyhow::{Context as _, bail};
 use wayland_client::protocol::{wl_output, wl_pointer, wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle};
@@ -22,6 +26,7 @@ const BTN_RIGHT: u32 = 0x111;
 struct State {
     outputs: Vec<(wl_output::WlOutput, Option<String>)>,
     seat: Option<wl_seat::WlSeat>,
+    keyboard: Option<keyboard::Manager>,
     manager: Option<(manager_v1::ZwlrVirtualPointerManagerV1, u32)>,
 }
 
@@ -47,6 +52,7 @@ pub struct VirtualPointer {
     state: State,
     pointer: pointer_v1::ZwlrVirtualPointerV1,
     mapping: Mapping,
+    keyboard: Option<keyboard::Keyboard>,
     start: std::time::Instant,
     _connection: Connection,
 }
@@ -74,7 +80,12 @@ impl VirtualPointer {
             _ => (manager.create_virtual_pointer(state.seat.as_ref(), &qh, ()), layout_mapping(monitor, layout)?),
         };
         queue.roundtrip(&mut state)?;
-        Ok(Self { queue, state, pointer, mapping, start: std::time::Instant::now(), _connection: connection })
+        let mut input = Self { queue, state, pointer, mapping, keyboard: None, start: std::time::Instant::now(), _connection: connection };
+        // Give a headless seat a keyboard before the first window takes focus.
+        if input.state.keyboard.is_some() && input.state.seat.is_some() && input.keyboard().is_ok() {
+            input.queue.roundtrip(&mut input.state)?;
+        }
+        Ok(input)
     }
 
     fn time(&self) -> u32 {
@@ -98,7 +109,11 @@ impl InputBackend for VirtualPointer {
     fn send(&mut self, event: InputEvent) -> anyhow::Result<()> {
         let t = self.time();
         match event {
-            InputEvent::Move { x, y } => {
+            InputEvent::Key { code, pressed } => self.keyboard()?.key(t, code, pressed),
+            InputEvent::Text(ch) if ch.is_ascii() => return self.type_us(ch),
+            InputEvent::Text(ch) => self.keyboard()?.unicode(t, ch)?,
+            InputEvent::Relative { dx, dy } => self.pointer.motion(t, dx, dy),
+            InputEvent::Move { x, y } | InputEvent::Pen { x, y, .. } => {
                 let (px, py) = self.mapping.point(x, y);
                 self.pointer.motion_absolute(t, px, py, self.mapping.extent.0, self.mapping.extent.1);
             }
@@ -140,6 +155,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
         match interface.as_str() {
             "wl_output" if version >= OUTPUT_VERSION => state.outputs.push((registry.bind(name, OUTPUT_VERSION, qh, ()), None)),
             "wl_seat" if state.seat.is_none() => state.seat = Some(registry.bind(name, 1, qh, ())),
+            "zwp_virtual_keyboard_manager_v1" => state.keyboard = Some(registry.bind(name, 1, qh, ())),
             "zwlr_virtual_pointer_manager_v1" => {
                 let v = version.min(POINTER_VERSION);
                 state.manager = Some((registry.bind(name, v, qh, ()), v));

@@ -14,6 +14,31 @@ pub enum Desktop {
 }
 
 impl Desktop {
+    /// Check before provisioning, including when the GUI overrides a
+    /// pending first-device profile. Avoid creating an unremovable sibling.
+    pub fn check_switch(self, target: &str) -> anyhow::Result<()> {
+        if self == Self::Sway {
+            if target == "extend2"
+                && let Ok(version) = yuxta_sway::version()
+            {
+                let mut parts = version.split('.');
+                if parts.next() == Some("1") && parts.next().and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v < 8) {
+                    bail!("Sway {version} cannot reliably remove headless outputs. Extend 2 requires Sway 1.8+.");
+                }
+            }
+            return Ok(());
+        }
+        if self == Self::Hyprland {
+            return Ok(());
+        }
+        if target == "extend2" {
+            bail!("{} supports one Yuxta output only. Extend 2 requires Hyprland or Sway 1.8+.", self.name());
+        }
+        let start = if target == "mirror" { "Mirror" } else { "Default mode" };
+        let reason = if self == Self::X11 { "Capture uses a fixed screen rectangle" } else { "Capture and input share a single desktop session" };
+        bail!("{reason} on {}. Stop this session, select {start} and start again to switch sources.", self.name())
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Hyprland => "Hyprland",
@@ -59,4 +84,18 @@ pub fn connect() -> anyhow::Result<Box<dyn DisplayBackend>> {
         Some(Desktop::X11) => Box::new(yuxta_x11::X11::connect()?),
         None => bail!("no supported desktop found; start yuxta from a terminal inside {SUPPORTED}"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinguish_restart_from_unavailable_dual_mode() {
+        for desktop in [Desktop::Kde, Desktop::Gnome, Desktop::X11] {
+            assert!(desktop.check_switch("mirror").unwrap_err().to_string().contains("Stop this session"));
+            assert!(desktop.check_switch("extend2").unwrap_err().to_string().contains("one Yuxta output"));
+        }
+        assert!(Desktop::Hyprland.check_switch("extend2").is_ok());
+    }
 }

@@ -87,7 +87,7 @@ pub struct H264 {
     picture: *mut ff::AVFrame,
     packet: *mut ff::AVPacket,
     sws: *mut ff::SwsContext,
-    sws_from: Option<ff::AVPixelFormat>,
+    sws_from: Option<(ff::AVPixelFormat, i32, i32)>,
     keyframe_next: bool,
     /// The zero-copy path, once [`H264::gpu_surfaces`] set it up.
     gpu: Option<gpu::Gpu>,
@@ -301,19 +301,32 @@ impl H264 {
     unsafe fn convert(&mut self, frame: &Frame<'_>) -> anyhow::Result<()> {
         unsafe {
             let from = source_format(frame.format);
-            if self.sws_from != Some(from) {
+            let (w, h) = (i32::try_from(frame.width)?, i32::try_from(frame.height)?);
+            let stride = i32::try_from(frame.stride)?;
+            anyhow::ensure!(
+                w > 0 && h > 0 && w <= stride / 4 && frame.data.len() / frame.height as usize >= frame.stride as usize,
+                "invalid frame dimensions or stride"
+            );
+            let source = (from, w, h);
+            if self.sws_from != Some(source) {
+                self.sws_from = None;
                 ff::sws_freeContext(self.sws);
                 let p = &*self.picture;
                 // SAFETY: an AVFrame's format is always a valid AVPixelFormat.
                 let to: ff::AVPixelFormat = std::mem::transmute(p.format);
                 self.sws = ff::sws_getContext(
-                    p.width,
-                    p.height,
+                    w,
+                    h,
                     from,
                     p.width,
                     p.height,
                     to,
-                    ff::SwsFlags::SWS_POINT as i32,
+                    // Stable libswscale ABI across the macro to enum transition in FFmpeg.
+                    if (w, h) == (p.width, p.height) {
+                        0x10 /* SWS_POINT */
+                    } else {
+                        2 /* SWS_BILINEAR */
+                    },
                     ptr::null_mut(),
                     ptr::null_mut(),
                     ptr::null(),
@@ -323,22 +336,14 @@ impl H264 {
                 }
                 let bt709 = ff::sws_getCoefficients(ff::SWS_CS_ITU709);
                 ff::sws_setColorspaceDetails(self.sws, bt709, 1, bt709, 0, 0, 1 << 16, 1 << 16);
-                self.sws_from = Some(from);
+                self.sws_from = Some(source);
             }
             check(ff::av_frame_make_writable(self.picture), "reusing the picture")?;
-            let needed = frame.stride as usize * frame.height as usize;
-            // sws_scale reads width * 4 bytes of every row: a shorter stride would read past the end.
-            if frame.data.len() < needed
-                || (frame.stride as usize) < frame.width as usize * 4
-                || frame.width != (*self.picture).width as u32
-                || frame.height != (*self.picture).height as u32
-            {
-                bail!("frame size changed to {}x{}", frame.width, frame.height);
-            }
             let src = [frame.data.as_ptr(), ptr::null(), ptr::null(), ptr::null()];
-            let src_stride = [frame.stride as i32, 0, 0, 0];
+            let src_stride = [stride, 0, 0, 0];
             let p = &*self.picture;
-            ff::sws_scale(self.sws, src.as_ptr(), src_stride.as_ptr(), 0, p.height, p.data.as_ptr(), p.linesize.as_ptr());
+            let rows = ff::sws_scale(self.sws, src.as_ptr(), src_stride.as_ptr(), 0, h, p.data.as_ptr(), p.linesize.as_ptr());
+            anyhow::ensure!(rows == p.height, "converted {rows} rows, expected {}", p.height);
         }
         Ok(())
     }
@@ -440,6 +445,22 @@ mod tests {
     }
 
     #[test]
+    fn scales_changing_sources_and_rejects_short_rows() {
+        let s = Settings { width: 320, height: 240, fps: 30, bitrate_kbps: 1000, device: DEFAULT_DEVICE.into() };
+        let Ok(mut encoder) = H264::open(Kind::X264, &s) else { return };
+        let data = gradient(640, 480, 0);
+        for (n, width) in [640, 320, 641].into_iter().enumerate() {
+            let result =
+                encoder.encode(Frame { width, height: 480, stride: 640 * 4, format: PixelFormat::Xrgb8888, data: &data, presented_us: n as u64 * 33333 });
+            if width > 640 {
+                assert!(result.is_err());
+            } else {
+                assert!(result.unwrap().is_some());
+            }
+        }
+    }
+
+    #[test]
     fn x264_encodes_every_frame_at_once() {
         encodes_every_frame_at_once(Kind::X264);
     }
@@ -451,6 +472,19 @@ mod tests {
             return;
         }
         let s = Settings { width: 320, height: 240, fps: 30, bitrate_kbps: 1000, device: DEFAULT_DEVICE.into() };
+        // A render node may belong to a driver without VA-API (e.g. NVIDIA).
+        // Probe the device separately so encoder or surface failures still fail this test.
+        let path = CString::new(DEFAULT_DEVICE).unwrap();
+        let mut device = ptr::null_mut();
+        // SAFETY: the path lives through the call, and we release the returned reference.
+        unsafe {
+            let result = ff::av_hwdevice_ctx_create(&mut device, ff::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI, path.as_ptr(), ptr::null_mut(), 0);
+            ff::av_buffer_unref(&mut device);
+            if result < 0 {
+                eprintln!("skipped: VA-API unavailable on {DEFAULT_DEVICE} ({result})");
+                return;
+            }
+        }
         let mut e = H264::open(Kind::Vaapi, &s).unwrap();
         let surfaces = e.gpu_surfaces(u32::from_le_bytes(*b"XR24"), 3).unwrap();
         assert_eq!(surfaces.len(), 3);

@@ -18,6 +18,7 @@ use x11rb::protocol::shm::ConnectionExt as _;
 use x11rb::protocol::xproto::{self, ImageFormat};
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
+use yuxta_core::ipc::{self, Operation};
 use yuxta_core::{Button, CaptureBackend, DisplayBackend, Frame, InputBackend, InputEvent, Monitor, MonitorSpec, PixelFormat};
 
 /// Whether this process runs inside an X11 session.
@@ -127,7 +128,48 @@ impl X11 {
     }
 }
 
+fn wmctrl(args: &[&str]) -> anyhow::Result<String> {
+    let result = Command::new("wmctrl").args(args).output().context("running wmctrl (install wmctrl)")?;
+    anyhow::ensure!(result.status.success(), "wmctrl failed: {}", String::from_utf8_lossy(&result.stderr));
+    Ok(String::from_utf8_lossy(&result.stdout).trim().into())
+}
+
 impl DisplayBackend for X11 {
+    fn mirror(&self, output: Option<&str>) -> anyhow::Result<Monitor> {
+        // A disconnected connector can still have a mode for yuxta extend.
+        let connected = self
+            .outputs()?
+            .into_iter()
+            .filter(|o| o.connected)
+            .filter_map(|o| o.geometry.map(|(x, y, width, height)| Monitor { name: o.name, x, y, width, height }))
+            .collect();
+        ipc::select(connected, output)
+    }
+
+    fn ipc(&self, operation: &Operation) -> anyhow::Result<String> {
+        operation.validate()?;
+        match operation {
+            Operation::Native(args) => {
+                let args: Vec<_> = args.iter().map(String::as_str).collect();
+                match args.as_slice() {
+                    ["wmctrl", rest @ ..] => wmctrl(rest),
+                    ["xrandr", rest @ ..] => xrandr(rest),
+                    _ => bail!("expected xrandr or wmctrl and its arguments"),
+                }
+            }
+            Operation::MoveWindow(output) => {
+                let monitor = ipc::select(self.monitors()?, Some(output))?;
+                wmctrl(&["-r", ":ACTIVE:", "-e", &format!("0,{},{},-1,-1", monitor.x, monitor.y)])
+            }
+            Operation::Workspace(..) => bail!("EWMH desktops span all outputs; use native wmctrl -s INDEX to switch globally"),
+            Operation::Scale(output, factor) => xrandr(&["--output", output, "--scale", &format!("{factor}x{factor}")]),
+            Operation::Transform(output, n) => {
+                let rotation = ["normal", "left", "inverted", "right"][usize::from(*n % 4)];
+                xrandr(&["--output", output, "--rotate", rotation, "--reflect", if *n >= 4 { "x" } else { "normal" }])
+            }
+        }
+    }
+
     fn create(&self, spec: &MonitorSpec) -> anyhow::Result<Monitor> {
         let outputs = self.outputs()?;
         let free = outputs
@@ -294,7 +336,16 @@ impl InputBackend for XTest {
     fn send(&mut self, event: InputEvent) -> anyhow::Result<()> {
         let m = &self.monitor;
         match event {
-            InputEvent::Move { x, y } => {
+            InputEvent::Relative { dx, dy } => {
+                self.conn.xtest_fake_input(xproto::MOTION_NOTIFY_EVENT, 1, 0, self.root, dx.round() as i16, dy.round() as i16, 0)?;
+            }
+            InputEvent::Text(ch) => return self.type_us(ch),
+            InputEvent::Key { code, pressed } => {
+                let kind = if pressed { xproto::KEY_PRESS_EVENT } else { xproto::KEY_RELEASE_EVENT };
+                let keycode = u8::try_from(code + 8)?;
+                self.conn.xtest_fake_input(kind, keycode, 0, self.root, 0, 0, 0)?;
+            }
+            InputEvent::Move { x, y } | InputEvent::Pen { x, y, .. } => {
                 let px = m.x + (x.clamp(0.0, 1.0) * f64::from(m.width.max(1) - 1)).round() as i32;
                 let py = m.y + (y.clamp(0.0, 1.0) * f64::from(m.height.max(1) - 1)).round() as i32;
                 self.conn.xtest_fake_input(xproto::MOTION_NOTIFY_EVENT, 0, 0, self.root, px as i16, py as i16, 0)?;
@@ -326,6 +377,29 @@ impl InputBackend for XTest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirror_existing_x11_output() -> anyhow::Result<()> {
+        // Only run on an explicitly provided test server (e.g. xvfb-run).
+        if std::env::var_os("YUXTA_TEST_X11").is_none() {
+            return Ok(());
+        }
+        let server = X11::connect()?;
+        let before = server.monitors()?;
+        let monitor = server.mirror(None)?;
+        assert_eq!(server.mirror(Some(&monitor.name))?, monitor);
+        let mut capture = server.capture(&monitor, 60).unwrap()?;
+        let mut seen = false;
+        capture.next_frame(&mut |frame| {
+            assert_eq!((frame.width, frame.height), (monitor.width, monitor.height));
+            seen = true;
+            Ok(())
+        })?;
+        assert!(seen);
+        server.stop_mirror(&monitor.name)?;
+        assert_eq!(server.monitors()?, before);
+        Ok(())
+    }
 
     #[test]
     fn modelines_match_cvt() {

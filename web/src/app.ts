@@ -1,8 +1,5 @@
 export {};
 
-const MSG_VIDEO = 0;
-const FLAG_KEY = 1;
-const FLAG_REFINE = 2;
 const RECONNECT_MS = 1000;
 const HOLD_MS = 500;
 const MOVE_PX = 10;
@@ -10,8 +7,6 @@ const MOVE_PX = 10;
 const canvas = document.getElementById("screen") as HTMLCanvasElement;
 const statusBox = document.getElementById("status") as HTMLDivElement;
 const full = document.getElementById("full") as HTMLButtonElement;
-const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true }) as CanvasRenderingContext2D;
-
 const params = new URLSearchParams(location.search);
 const token = params.get("t") ?? localStorage.getItem("yuxta-token") ?? "";
 if (params.get("t")) {
@@ -31,15 +26,20 @@ function show(text: string): void {
   statusBox.hidden = text === "";
 }
 
-const stats = { decoded: 0, chunks: 0, keyframes: 0, skipped: 0, latency: "", screenOn: false };
-// A decoder slower than the stream would queue frames and fall further behind each second.
-const MAX_DECODE_QUEUE = 2;
+const { videoPlayer } = await import(`./decoder.js?t=${encodeURIComponent(token)}`).catch((error) => {
+  show("Could not load the video player. Open the latest link or QR code from the host.");
+  throw error;
+}) as typeof import("./decoder.js");
+function measure(samples: number[], timestamp: number): void {
+  if (!Number.isNaN(clock.offsetMs)) samples.push(performance.now() + clock.offsetMs - timestamp / 1000);
+}
+const player = videoPlayer(canvas, send, show, t => measure(arrivals, t), t => measure(latencies, t));
+const stats = Object.assign(player.stats, { latency: "", screenOn: false });
 const SYNC_MS = 2000;
 const REPORT_MS = 5000;
 const clock = { offsetMs: NaN, rttMs: Infinity, samples: [] as { offsetMs: number; rttMs: number }[] };
 let latencies: number[] = [];
 let arrivals: number[] = [];
-const sharpening = new Set<number>();
 
 function onTime(clientMs: number, serverUs: number): void {
   const rttMs = performance.now() - clientMs;
@@ -66,43 +66,6 @@ setInterval(() => {
   arrivals = [];
 }, REPORT_MS);
 (globalThis as unknown as { yuxta: typeof stats }).yuxta = stats;
-
-let decoder: VideoDecoder | null = null;
-let waitingForKey = true;
-
-async function pickConfig(codec: string, width: number, height: number): Promise<VideoDecoderConfig | null> {
-  for (const hardwareAcceleration of ["prefer-hardware", "no-preference"] as const) {
-    const config: VideoDecoderConfig = { codec, codedWidth: width, codedHeight: height, optimizeForLatency: true, hardwareAcceleration };
-    const result = await VideoDecoder.isConfigSupported(config).catch(() => null);
-    if (result?.supported) return config;
-  }
-  return null;
-}
-
-async function newDecoder(codec: string, width: number, height: number): Promise<void> {
-  decoder?.close();
-  decoder = null;
-  canvas.width = width;
-  canvas.height = height;
-  waitingForKey = true;
-  const config = await pickConfig(codec, width, height);
-  if (config === null) {
-    show(`This browser cannot decode ${codec} at ${width}x${height}.`);
-    return;
-  }
-  sharpening.clear();
-  decoder = new VideoDecoder({
-    output: (frame) => {
-      ctx.drawImage(frame, 0, 0);
-      if (!sharpening.delete(frame.timestamp) && !Number.isNaN(clock.offsetMs)) latencies.push(performance.now() + clock.offsetMs - frame.timestamp / 1000);
-      frame.close();
-      stats.decoded += 1;
-      show("");
-    },
-    error: (e) => show(`Video error: ${e.message}`),
-  });
-  decoder.configure(config);
-}
 
 let socket: WebSocket | null = null;
 
@@ -131,9 +94,136 @@ document.addEventListener("visibilitychange", () => {
   if (socket?.readyState === WebSocket.OPEN) void keepScreenOn();
 });
 
+const utf8 = new TextEncoder();
 function send(msg: string): void {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(msg);
+  if (socket?.readyState !== WebSocket.OPEN) return;
+  // v1 control tag (1) followed by UTF-8.
+  socket.send(utf8.encode("\x01" + msg));
 }
+
+const settings = document.getElementById("settings") as HTMLDetailsElement;
+const mouse = document.getElementById("mouse") as HTMLSelectElement;
+const deviceName = document.getElementById("name") as HTMLInputElement;
+function cleanName(value: string): string {
+  // At most 32 Unicode scalars fit even if every scalar uses four bytes.
+  return Array.from(value.replace(/[\x00-\x1f\x7f-\x9f]/g, "").trim()).slice(0, 32).join("") || "Browser";
+}
+const platform = navigator.userAgent.match(/\(([^)]+)\)/)?.[1] || navigator.platform;
+const name = cleanName(params.get("device") ?? localStorage.getItem("yuxta-device") ?? platform);
+deviceName.value = name;
+if (params.has("device")) localStorage.setItem("yuxta-device", name);
+document.getElementById("device")!.onsubmit = (e) => {
+  e.preventDefault();
+  localStorage.setItem("yuxta-device", cleanName(deviceName.value));
+  location.replace("/");
+};
+
+const numberValue = (id: string) => (document.getElementById(id) as HTMLInputElement).valueAsNumber;
+document.getElementById("quality")!.onsubmit = (e) => {
+  e.preventDefault();
+  send(`q ${numberValue("bitrate")} ${numberValue("scale")} ${numberValue("fps")}`);
+  settings.open = false;
+  canvas.focus();
+};
+
+// Audio frames contain 10 ms of signed little-endian stereo PCM. Start on
+// a user gesture and cap the schedule so stale audio never builds up.
+const sound = document.getElementById("audio") as HTMLButtonElement;
+let audio: AudioContext | undefined;
+let nextSample = 0;
+sound.onclick = async () => {
+  audio ??= new AudioContext({ latencyHint: "interactive" });
+  if (audio.state === "running" && sound.textContent === "Mute") {
+    await audio.suspend();
+    sound.textContent = "Enable sound";
+  } else {
+    await audio.resume();
+    sound.textContent = "Mute";
+  }
+};
+
+function playAudio(frame: DataView): void {
+  if (frame.byteLength !== 9 + 480 * 4) return;
+  sound.hidden = false;
+  if (audio?.state !== "running" || nextSample > audio.currentTime + 0.12) return;
+  const buffer = audio.createBuffer(2, 480, 48000);
+  for (let ch = 0; ch < 2; ch++) {
+    const samples = buffer.getChannelData(ch);
+    for (let i = 0; i < samples.length; i++) samples[i] = frame.getInt16(9 + i * 4 + ch * 2, true) / 32768;
+  }
+  const source = audio.createBufferSource();
+  source.buffer = buffer;
+  source.connect(audio.destination);
+  if (nextSample <= audio.currentTime) nextSample = audio.currentTime + 0.025;
+  source.start(nextSample);
+  nextSample += buffer.duration;
+}
+
+// Physical key codes for shortcuts and navigation. Unmodified text goes
+// through Unicode instead, including text committed by a mobile IME.
+const codes: Record<string, number> = {
+  Escape: 1, Minus: 12, Equal: 13, Backspace: 14, Tab: 15, BracketLeft: 26, BracketRight: 27,
+  Enter: 28, ControlLeft: 29, Semicolon: 39, Quote: 40, Backquote: 41, ShiftLeft: 42, Backslash: 43,
+  Comma: 51, Period: 52, Slash: 53, ShiftRight: 54, AltLeft: 56, Space: 57, NumpadEnter: 96,
+  ControlRight: 97, AltRight: 100, Home: 102, ArrowUp: 103, PageUp: 104, ArrowLeft: 105,
+  ArrowRight: 106, End: 107, ArrowDown: 108, PageDown: 109, Insert: 110, Delete: 111,
+  MetaLeft: 125, MetaRight: 126, ContextMenu: 127,
+};
+for (const [row, start] of [["QWERTYUIOP", 16], ["ASDFGHJKL", 30], ["ZXCVBNM", 44]] as const) {
+  Array.from(row).forEach((letter, i) => codes["Key" + letter] = start + i);
+}
+for (let i = 1; i <= 10; i++) codes["Digit" + (i % 10)] = i + 1;
+for (let i = 1; i <= 12; i++) codes["F" + i] = i <= 10 ? i + 58 : i + 76;
+
+function tap(code: number): void {
+  send(`k ${code} 1`);
+  send(`k ${code} 0`);
+}
+
+const typing = document.getElementById("typing") as HTMLInputElement;
+typing.oninput = (e) => {
+  if ((e as InputEvent).isComposing) return;
+  for (const ch of typing.value) send("text " + ch);
+  typing.value = "";
+};
+typing.onkeydown = (e) => {
+  if (e.isComposing) return;
+  if (e.key === "Enter" || e.key === "Backspace") {
+    e.preventDefault();
+    tap(e.key === "Enter" ? 28 : 14);
+  }
+};
+for (const key of document.querySelectorAll<HTMLButtonElement>("[data-key]")) {
+  key.onclick = () => tap(Number(key.dataset.key));
+}
+
+const pressedKeys = new Set<number>();
+canvas.onkeydown = (e) => {
+  if (e.isComposing) return;
+  if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && Array.from(e.key).length === 1) {
+    e.preventDefault();
+    send("text " + e.key);
+    return;
+  }
+  const code = codes[e.code];
+  if (!code) return;
+  e.preventDefault();
+  if (!pressedKeys.has(code)) send(`k ${code} 1`);
+  pressedKeys.add(code);
+};
+canvas.onkeyup = (e) => {
+  const code = codes[e.code];
+  if (pressedKeys.delete(code)) {
+    e.preventDefault();
+    send(`k ${code} 0`);
+  }
+};
+function releaseKeys(): void {
+  for (const code of pressedKeys) send(`k ${code} 0`);
+  pressedKeys.clear();
+}
+canvas.onblur = releaseKeys;
+window.addEventListener("blur", releaseKeys);
 
 function videoPoint(clientX: number, clientY: number): [number, number] {
   const r = canvas.getBoundingClientRect();
@@ -173,6 +263,7 @@ function centroid(touches: TouchList): { x: number; y: number } {
 
 canvas.addEventListener("touchstart", (e) => {
   e.preventDefault();
+  if (penActive) return;
   void keepScreenOn();
   clearTimeout(holdTimer);
   if (e.touches.length === 1 && mode === "idle") {
@@ -227,18 +318,46 @@ function touchEnd(e: TouchEvent): void {
 canvas.addEventListener("touchend", touchEnd, { passive: false });
 canvas.addEventListener("touchcancel", touchEnd, { passive: false });
 
+function mousePosition(e: PointerEvent): void {
+  if (mouse.value === "absolute") moveTo(e.clientX, e.clientY);
+  else if (e.type === "pointermove") send(`r ${e.movementX} ${e.movementY}`);
+}
+
+let penActive = false;
+function pen(e: PointerEvent, down: boolean): void {
+  penActive = down;
+  const [x, y] = videoPoint(e.clientX, e.clientY);
+  send(`p ${x} ${y} ${down ? e.pressure : 0} ${Math.round(e.tiltX)} ${Math.round(e.tiltY)} ${down ? 1 : 0}`);
+}
+
 canvas.addEventListener("pointermove", (e) => {
-  if (e.pointerType === "mouse") moveTo(e.clientX, e.clientY);
+  if (e.pointerType === "mouse") mousePosition(e);
+  if (e.pointerType === "pen" && penActive) pen(e, true);
 });
 canvas.addEventListener("pointerdown", (e) => {
-  if (e.pointerType !== "mouse") return;
-  moveTo(e.clientX, e.clientY);
-  send(e.button === 2 ? "d r" : "d l");
+  settings.open = false;
+  canvas.focus({ preventScroll: true });
+  if (e.pointerType === "touch") return;
+  canvas.setPointerCapture(e.pointerId);
+  if (e.pointerType === "pen") {
+    e.preventDefault();
+    pen(e, true);
+  } else if (e.pointerType === "mouse") {
+    mousePosition(e);
+    send(e.button === 2 ? "d r" : "d l");
+  }
 });
-canvas.addEventListener("pointerup", (e) => {
-  if (e.pointerType !== "mouse") return;
-  send(e.button === 2 ? "u r" : "u l");
-});
+function pointerEnd(e: PointerEvent): void {
+  if (e.pointerType === "pen") pen(e, false);
+  if (e.pointerType === "mouse") {
+    if (e.type === "pointercancel") {
+      send("u l");
+      send("u r");
+    } else send(e.button === 2 ? "u r" : "u l");
+  }
+}
+canvas.addEventListener("pointerup", pointerEnd);
+canvas.addEventListener("pointercancel", pointerEnd);
 canvas.addEventListener("wheel", (e) => {
   e.preventDefault();
   const k = videoPixelsPerCssPixel();
@@ -251,46 +370,35 @@ function connect(): void {
     show("This browser cannot decode video with WebCodecs. Use Chrome, Edge or Safari 16.4 or newer, over https.");
     return;
   }
-  const ws = new WebSocket(`wss://${location.host}/ws?t=${encodeURIComponent(token)}`);
+  const ws = new WebSocket(`wss://${location.host}/ws?t=${encodeURIComponent(token)}&v=1`);
   socket = ws;
   clock.samples = [];
   ws.addEventListener("open", () => {
+    send(`hello 1 ${name}`);
     send(`t ${performance.now()}`);
     void keepScreenOn();
   });
   ws.binaryType = "arraybuffer";
   ws.onmessage = (event) => {
-    if (typeof event.data === "string") {
-      const msg = JSON.parse(event.data);
-      if (msg.type === "time") {
-        onTime(msg.client, msg.server_us);
-      } else if (msg.type === "config") {
-        void newDecoder(msg.codec, msg.width, msg.height).then(() => ws.send("keyframe"));
-      }
-      return;
-    }
     const bytes = new Uint8Array(event.data);
-    if (bytes[0] !== MSG_VIDEO || decoder === null || decoder.state !== "configured") return;
-    const key = bytes[1] === FLAG_KEY;
-    const refine = bytes[1] === FLAG_REFINE;
-    if (!key && decoder.decodeQueueSize >= MAX_DECODE_QUEUE) {
-      if (!waitingForKey) ws.send("keyframe");
-      waitingForKey = true;
-    }
-    if (waitingForKey && !key) {
-      stats.skipped += 1;
-      return;
-    }
-    waitingForKey = false;
-    const timestamp = Number(new DataView(event.data).getBigUint64(2, true));
-    stats.chunks += 1;
-    if (refine) sharpening.add(timestamp);
-    else if (!Number.isNaN(clock.offsetMs)) arrivals.push(performance.now() + clock.offsetMs - timestamp / 1000);
-    if (key) stats.keyframes += 1;
-    decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp, data: bytes.subarray(10) }));
+    if (bytes[0] === 2) return playAudio(new DataView(event.data));
+    player.receive(event.data, onTime);
   };
   ws.onclose = (event) => {
+    player.close();
+    pressedKeys.clear();
+    clearTimeout(holdTimer);
+    mode = "idle";
+    penActive = false;
     letScreenSleep();
+    if (event.code === 4004) {
+      show("This session could not accept the viewer protocol. Open the latest link from the host.");
+      return;
+    }
+    if (event.code === 4003) {
+      show("The device limit has been reached. Disconnect a viewer, then reload.");
+      return;
+    }
     if (event.code === 4001) {
       show("This link has expired. Open the new link or QR code that `yuxta up` shows.");
       return;

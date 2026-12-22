@@ -68,10 +68,20 @@ pub struct Capture {
     pub active: Arc<AtomicBool>,
     /// Whether frames go through the GPU only.
     pub gpu: bool,
+    cancel: Option<std::os::unix::net::UnixStream>,
     _thread: JoinHandle<()>,
 }
 
-/// Where frames come from. One lives per session, so its size does not matter.
+impl Drop for Capture {
+    fn drop(&mut self) {
+        // A retired mirror may never see another damage event.
+        if let Some(socket) = &self.cancel {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
+/// Where frames come from. One lives per output.
 #[allow(clippy::large_enum_variant)]
 enum Source {
     Screencopy(Screencopy),
@@ -108,6 +118,10 @@ pub fn start(display: &dyn DisplayBackend, monitor: &Monitor, fps: u32, encoder:
         }
         _ => false,
     };
+    let cancel = match &source {
+        Source::Screencopy(s) => Some(s.cancellation_socket()?),
+        Source::Desktop(_) => None,
+    };
     let (tx, frames) = sync_channel(QUEUE);
     let (recycle, spare) = sync_channel::<Pixels>(BUFFERS);
     for i in 0..BUFFERS {
@@ -122,7 +136,7 @@ pub fn start(display: &dyn DisplayBackend, monitor: &Monitor, fps: u32, encoder:
         .name("yuxta-capture".into())
         .spawn(move || run(&mut source, &tx, &spare, &recycle_own, &dropped_count, &active_own))
         .context("starting the capture thread")?;
-    Ok(Capture { frames, recycle, dropped, active, gpu, _thread: thread })
+    Ok(Capture { frames, recycle, dropped, active, gpu, cancel, _thread: thread })
 }
 
 fn capture(source: &mut Source, pixels: Pixels) -> anyhow::Result<Captured> {

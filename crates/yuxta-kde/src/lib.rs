@@ -6,6 +6,8 @@
 //! The monitor lives as long as yuxta's connection, so a crash leaves
 //! nothing behind.
 
+mod ipc;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,6 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, bail};
 use wayland_client::protocol::{wl_output, wl_registry};
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy as _, QueueHandle, WEnum};
+use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1 as output_manager, zxdg_output_v1 as xdg_output};
 use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input as fake_input;
 use wayland_protocols_plasma::screencast::v1::client::{zkde_screencast_stream_unstable_v1 as stream_v1, zkde_screencast_unstable_v1 as screencast_v1};
 use yuxta_capture::PipeWireCapture;
@@ -46,6 +49,9 @@ pub fn in_session() -> bool {
 struct Output {
     global: u32,
     proxy: Option<wl_output::WlOutput>,
+    xdg: Option<xdg_output::ZxdgOutputV1>,
+    logical_pos: Option<(i32, i32)>,
+    logical_size: Option<(u32, u32)>,
     name: Option<String>,
     x: i32,
     y: i32,
@@ -56,6 +62,7 @@ struct Output {
 #[derive(Default)]
 struct State {
     outputs: Vec<Output>,
+    output_manager: Option<output_manager::ZxdgOutputManagerV1>,
     screencast: Option<screencast_v1::ZkdeScreencastUnstableV1>,
     fake_input: Option<fake_input::OrgKdeKwinFakeInput>,
     /// What the last stream reported: its PipeWire node, or why it failed.
@@ -63,6 +70,18 @@ struct State {
 }
 
 impl State {
+    fn bind_layout(&mut self, qh: &QueueHandle<Self>) {
+        if let Some(manager) = &self.output_manager {
+            for output in &mut self.outputs {
+                if output.xdg.is_none()
+                    && let Some(proxy) = &output.proxy
+                {
+                    output.xdg = Some(manager.get_xdg_output(proxy, qh, output.global));
+                }
+            }
+        }
+    }
+
     fn monitors(&self) -> Vec<Monitor> {
         self.outputs
             .iter()
@@ -155,6 +174,44 @@ impl Kde {
 }
 
 impl DisplayBackend for Kde {
+    fn ipc(&self, operation: &yuxta_core::ipc::Operation) -> anyhow::Result<String> {
+        ipc::execute(operation)
+    }
+
+    fn mirror(&self, output: Option<&str>) -> anyhow::Result<Monitor> {
+        let mut inner = self.inner.lock().unwrap();
+        let (session, streams) = &mut *inner;
+        session.roundtrip()?;
+        let monitor = yuxta_core::ipc::select(session.state.monitors(), output)?;
+        let proxy =
+            session.state.outputs.iter().find(|o| o.name.as_ref() == Some(&monitor.name)).and_then(|o| o.proxy.as_ref()).context("the output vanished")?;
+        let cast = session.state.screencast.as_ref().ok_or_else(|| not_offered("zkde_screencast_unstable_v1"))?;
+        session.state.stream = None;
+        let stream = cast.stream_output(proxy, POINTER_EMBEDDED, &session.queue.handle(), ());
+        match session.wait_for("mirror the monitor", |s| s.stream.clone()) {
+            Ok(Ok(node)) => {
+                streams.push((monitor.name.clone(), stream, node));
+                Ok(monitor)
+            }
+            Ok(Err(e)) => bail!("KWin could not mirror {}: {e}", monitor.name),
+            Err(e) => {
+                stream.close();
+                Err(e)
+            }
+        }
+    }
+
+    fn stop_mirror(&self, name: &str) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        let (session, streams) = &mut *inner;
+        if let Some(at) = streams.iter().position(|(n, _, _)| n == name) {
+            let (_, stream, _) = streams.remove(at);
+            stream.close();
+            session.roundtrip()?;
+        }
+        Ok(())
+    }
+
     fn create(&self, spec: &MonitorSpec) -> anyhow::Result<Monitor> {
         let mut inner = self.inner.lock().unwrap();
         let (session, streams) = &mut *inner;
@@ -236,10 +293,19 @@ impl InputBackend for FakeInput {
     fn send(&mut self, event: InputEvent) -> anyhow::Result<()> {
         self.session.queue.dispatch_pending(&mut self.session.state)?;
         match event {
-            InputEvent::Move { x, y } => {
-                let m = self.session.state.monitors().into_iter().find(|m| m.name == self.output).context("the virtual monitor is gone")?;
-                let px = f64::from(m.x) + x.clamp(0.0, 1.0) * f64::from(m.width.max(1) - 1);
-                let py = f64::from(m.y) + y.clamp(0.0, 1.0) * f64::from(m.height.max(1) - 1);
+            InputEvent::Relative { dx, dy } => self.input.pointer_motion(dx, dy),
+            InputEvent::Text(ch) => return self.type_us(ch),
+            InputEvent::Key { code, pressed } => {
+                anyhow::ensure!(self.input.version() >= 4, "KWin fake input v4 required for keyboard events");
+                self.input.keyboard_key(u32::from(code), u32::from(pressed));
+            }
+            InputEvent::Move { x, y } | InputEvent::Pen { x, y, .. } => {
+                // Capture pixels can differ from desktop coordinates on a scaled output.
+                let m = self.session.state.outputs.iter().find(|o| o.name.as_ref() == Some(&self.output)).context("the output is gone")?;
+                let (left, top) = m.logical_pos.unwrap_or((m.x, m.y));
+                let (width, height) = m.logical_size.unwrap_or((m.width, m.height));
+                let px = f64::from(left) + x.clamp(0.0, 1.0) * f64::from(width.max(1) - 1);
+                let py = f64::from(top) + y.clamp(0.0, 1.0) * f64::from(height.max(1) - 1);
                 self.input.pointer_motion_absolute(px, py);
             }
             InputEvent::Button { button, pressed } => {
@@ -307,6 +373,11 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 "wl_output" if version >= OUTPUT_VERSION => {
                     let proxy = registry.bind(name, OUTPUT_VERSION, qh, name);
                     state.outputs.push(Output { global: name, proxy: Some(proxy), ..Default::default() });
+                    state.bind_layout(qh);
+                }
+                "zxdg_output_manager_v1" => {
+                    state.output_manager = Some(registry.bind(name, version.min(3), qh, ()));
+                    state.bind_layout(qh);
                 }
                 "zkde_screencast_unstable_v1" if version >= SCREENCAST_VERSION => {
                     state.screencast = Some(registry.bind(name, version.min(4), qh, ()));
@@ -315,12 +386,29 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 _ => {}
             },
             wl_registry::Event::GlobalRemove { name } => {
-                if let Some(at) = state.outputs.iter().position(|o| o.global == name)
-                    && let Some(proxy) = state.outputs.remove(at).proxy
-                {
-                    proxy.release();
+                if let Some(at) = state.outputs.iter().position(|o| o.global == name) {
+                    let output = state.outputs.remove(at);
+                    if let Some(xdg) = output.xdg {
+                        xdg.destroy();
+                    }
+                    if let Some(proxy) = output.proxy {
+                        proxy.release();
+                    }
                 }
             }
+            _ => {}
+        }
+    }
+}
+
+wayland_client::delegate_noop!(State: ignore output_manager::ZxdgOutputManagerV1);
+
+impl Dispatch<xdg_output::ZxdgOutputV1, u32> for State {
+    fn event(state: &mut Self, _: &xdg_output::ZxdgOutputV1, event: xdg_output::Event, global: &u32, _: &Connection, _: &QueueHandle<Self>) {
+        let Some(output) = state.outputs.iter_mut().find(|o| o.global == *global) else { return };
+        match event {
+            xdg_output::Event::LogicalPosition { x, y } => output.logical_pos = Some((x, y)),
+            xdg_output::Event::LogicalSize { width, height } if width > 0 && height > 0 => output.logical_size = Some((width as u32, height as u32)),
             _ => {}
         }
     }

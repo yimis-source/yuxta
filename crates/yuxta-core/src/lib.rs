@@ -4,7 +4,10 @@
 //! input) is a trait, so a new compositor or encoder is a new implementation
 //! and nothing else changes.
 
+pub mod automation;
 pub mod config;
+pub mod ipc;
+pub mod protocol;
 
 pub use config::Config;
 
@@ -32,6 +35,19 @@ pub struct Monitor {
 
 /// Creates and removes the virtual monitor.
 pub trait DisplayBackend {
+    /// Select a running output without creating or reconfiguring it.
+    fn mirror(&self, output: Option<&str>) -> anyhow::Result<Monitor> {
+        ipc::select(self.monitors()?, output)
+    }
+    /// End a mirror stream. Never call remove() for a borrowed output.
+    fn stop_mirror(&self, _name: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// Local desktop operations for the CLI and trusted hooks only.
+    fn ipc(&self, _operation: &ipc::Operation) -> anyhow::Result<String> {
+        anyhow::bail!("desktop IPC is unavailable")
+    }
+
     /// Creates the monitor and returns it as the compositor laid it out.
     fn create(&self, spec: &MonitorSpec) -> anyhow::Result<Monitor>;
     /// Removes the monitor; windows on it move back to a real one.
@@ -113,6 +129,27 @@ pub trait EncoderBackend {
 /// What the device sends back.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InputEvent {
+    /// A committed Unicode character, independent of physical key events.
+    Text(char),
+    /// Linux evdev key code.
+    Key {
+        code: u16,
+        pressed: bool,
+    },
+    /// Pointer motion in desktop pixels.
+    Relative {
+        dx: f64,
+        dy: f64,
+    },
+    /// Normalized coordinates and pressure, with tilt in degrees.
+    Pen {
+        x: f64,
+        y: f64,
+        pressure: f64,
+        tilt_x: i16,
+        tilt_y: i16,
+        pressed: bool,
+    },
     /// A position on the virtual monitor, `0.0..=1.0` on each axis.
     Move {
         x: f64,
@@ -134,9 +171,40 @@ pub enum Button {
     Right,
 }
 
-/// Drives the pointer on the virtual monitor only.
+/// Drives the pointer and keyboard. Keyboard events follow desktop focus.
 pub trait InputBackend {
     fn send(&mut self, event: InputEvent) -> anyhow::Result<()>;
+
+    /// Fallback for desktops which can only inject physical keys (US layout).
+    fn type_us(&mut self, ch: char) -> anyhow::Result<()> {
+        let (code, shift) = us_key(ch).ok_or_else(|| anyhow::anyhow!("no US keyboard equivalent for {ch:?}"))?;
+        if shift {
+            self.send(InputEvent::Key { code: 42, pressed: true })?;
+        }
+        let result = self.send(InputEvent::Key { code, pressed: true }).and_then(|()| self.send(InputEvent::Key { code, pressed: false }));
+        if shift {
+            self.send(InputEvent::Key { code: 42, pressed: false })?;
+        }
+        result
+    }
+}
+
+fn us_key(ch: char) -> Option<(u16, bool)> {
+    for (first, plain, shifted) in [
+        (2, "1234567890-=", "!@#$%^&*()_+"),
+        (16, "qwertyuiop[]", "QWERTYUIOP{}"),
+        (30, "asdfghjkl;'`", "ASDFGHJKL:\"~"),
+        (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
+        (57, " ", ""),
+    ] {
+        if let Some(i) = plain.find(ch) {
+            return Some((first + i as u16, false));
+        }
+        if let Some(i) = shifted.find(ch) {
+            return Some((first + i as u16, true));
+        }
+    }
+    None
 }
 
 /// A picture in GPU memory, shared as a DMA-BUF: the encoder makes it, the
@@ -154,17 +222,22 @@ pub struct GpuSurface {
     pub height: u32,
 }
 
-/// Carries video to the device and its requests back. Touch arrives on the
-/// channel the transport hands out when it starts.
-pub trait Transport {
-    /// Whether a device is connected now.
-    fn has_client(&self) -> bool;
-    /// Whether the device asked for a keyframe since the last call.
-    fn take_keyframe_request(&self) -> bool;
-    /// Sends `packet` to the device, if one is connected.
+/// Encoded media, independent of how the viewer was launched or paired.
+pub trait MediaSink {
+    /// The next keyframe will be encoded at this size.
+    fn set_size(&self, width: u32, height: u32);
     fn send_video(&self, packet: &Packet);
-    /// The device's latest latency report since the last call, if any.
+    /// 10 ms of interleaved stereo PCM, 48 kHz, signed 16-bit little endian.
+    fn send_audio(&self, presented_us: u64, pcm: &[u8]);
+}
+
+/// Viewer feedback. Device events and input use separate channels so the
+/// pointer can run independently of the encoder's frame clock.
+pub trait Transport: MediaSink {
+    fn has_client(&self) -> bool;
+    fn take_keyframe_request(&self) -> bool;
     fn take_latency(&self) -> Option<String>;
+    fn take_quality(&self) -> Option<protocol::Quality>;
 }
 
 /// Monotonic clock in microseconds, the clock screencopy timestamps use.

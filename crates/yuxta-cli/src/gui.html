@@ -3,124 +3,356 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Yuxta</title>
+<meta name="referrer" content="no-referrer">
+<title>Yuxta · Control center</title>
+<link rel="icon" href="data:,">
 <style>
 :root {
-  --bg: #f6f8fb; --ink: #141a2e; --muted: #555c74; --panel: #ecf0f6; --line: #d9dfea;
-  --accent: #4b42d6; --coral: #ff7a59; --ok: #1f8a5b; --bad: #c2382b;
+  --bg: #f5f7fb; --ink: #141a2e; --muted: #555c74; --panel: #ecf0f6; --line: #dde2ee;
+  --accent: #4b42d6; --ok: #1f8a5b; --bad: #b63529;
   --sans: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
 }
 * { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--sans); }
-main { width: min(440px, 100% - 32px); background: #fff; border: 1px solid var(--line); border-radius: 28px; padding: 32px; box-shadow: 0 20px 50px -30px rgba(20, 26, 46, .35); }
-header { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
-header h1 { font-size: 22px; margin: 0; letter-spacing: -.02em; }
-header small { margin-left: auto; color: var(--muted); font-size: 13px; }
-.state { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 0 0 6px; }
-.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
-.dot.on { background: var(--ok); } .dot.wait { background: var(--coral); animation: pulse 1s infinite alternate; }
-@keyframes pulse { to { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .dot.wait { animation: none; } }
-p.hint { color: var(--muted); margin: 0 0 24px; }
-.qr { display: grid; place-items: center; background: var(--panel); border-radius: 20px; padding: 16px; margin-bottom: 16px; }
-.qr svg { width: 220px; height: 220px; display: block; }
-.url { font: 13px/1.4 var(--mono); word-break: break-all; background: var(--panel); border-radius: 12px; padding: 10px 12px; margin: 0 0 16px; user-select: all; }
-.stats { color: var(--muted); font-size: 13px; margin: 0 0 20px; }
-button { font: 600 16px var(--sans); border: 0; border-radius: 999px; padding: 14px 22px; cursor: pointer; width: 100%; }
-button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-button:disabled { opacity: .6; cursor: default; }
-.primary { background: var(--accent); color: #fff; }
-.secondary { background: var(--panel); color: var(--ink); margin-top: 10px; }
-.error { background: #fdeceA; color: var(--bad); border-radius: 12px; padding: 10px 12px; margin: 0 0 16px; white-space: pre-wrap; font-size: 14px; }
-pre.report { font: 12px/1.45 var(--mono); background: var(--panel); border-radius: 12px; padding: 12px; overflow-x: auto; white-space: pre-wrap; margin: 12px 0 0; }
 [hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+main { width: min(1140px, 100% - 32px); margin: 32px auto; }
+main:has(#running[hidden]) { max-width: 540px; margin-top: 16vh; }
+header, .row, .actions, .state { display: flex; align-items: center; gap: 10px; }
+header { margin-bottom: 24px; }
+header span { margin-left: auto; }
+.row { justify-content: space-between; flex-wrap: wrap; }
+h1, h2, p, pre { margin: 0; }
+h1 { font-size: 23px; letter-spacing: -.03em; }
+h2 { font-size: 17px; letter-spacing: -.01em; }
+p, header span, small { color: var(--muted); font-size: 14px; }
+.panel { border: 1px solid var(--line); background: white; border-radius: 18px; padding: 20px; box-shadow: 0 3px 10px #141a2e04; }
+.state { font-weight: 600; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #a4acc1; }
+.dot.on { background: var(--ok); } .dot.wait { background: #ff9859; }
+#hint { margin-top: 5px; max-width: 42em; }
+#running { display: grid; grid-template-columns: minmax(0, 1fr) 314px; gap: 18px; margin-top: 18px; align-items: start; }
+.column { display: grid; gap: 18px; min-width: 0; }
+button, select, input { font: 600 14px var(--sans); border-radius: 9px; color: inherit; }
+button, select, summary { cursor: pointer; }
+button { border: 0; padding: 11px 16px; background: var(--panel); }
+button:enabled:hover { filter: brightness(.96); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+:disabled { opacity: .6; cursor: default; }
+#toggle { background: var(--accent); color: white; min-width: 90px; }
+.error { background: #fdecea; color: var(--bad); border-radius: 10px; padding: 10px 12px; margin-top: 12px; white-space: pre-wrap; }
+pre { font: 12px/1.5 var(--mono); background: var(--panel); border-radius: 10px; padding: 12px; overflow: auto; white-space: pre-wrap; margin-top: 12px; }
+#mode { background: var(--panel); padding: 4px; display: flex; border-radius: 12px; }
+#mode button { flex: 1; padding: 8px 12px; white-space: nowrap; color: var(--muted); }
+#mode [aria-pressed=true] { background: white; color: var(--accent); box-shadow: 0 1px 4px #141a2e24; }
+.stage { position: relative; margin: 16px 0 12px; background: #141a2e; aspect-ratio: 16/9; border-radius: 12px; overflow: hidden; }
+canvas { width: 100%; height: 100%; object-fit: contain; }
+#message { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 12px; color: white; background: #141a2ecf; }
+#monitor { display: flex; align-items: center; gap: 8px; }
+#video, #stats { overflow-wrap: anywhere; }
+#stats { font-size: 12px; }
+#qr svg { display: block; width: min(100%, 215px); height: auto; margin: 8px auto; }
+#url { font: 13px/1.5 var(--mono); word-break: break-all; background: var(--panel); border-radius: 10px; padding: 10px; user-select: all; }
+#quality { display: grid; gap: 12px; }
+#quality label { display: flex; align-items: center; justify-content: space-between; }
+input, select { font-weight: normal; border: 1px solid #c0c8dd; padding: 7px; background: white; }
+input { width: 7em; }
+#devices > div { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+#devices strong { overflow-wrap: anywhere; }
+#devices p { font: 13px/1.6 var(--mono); overflow-wrap: anywhere; margin-top: 4px; }
+@media (max-width: 860px) {
+  #running { grid-template-columns: 1fr; }
+  main { margin: 16px auto; }
+  .panel { padding: 16px; }
+}
+@media (max-width: 490px) {
+  #mode, .actions { width: 100%; }
+  #mode button { padding: 9px 4px; }
+  .actions { flex-wrap: wrap; }
+  .actions button { flex: 1; }
+  #startMode { width: 100%; order: -1; }
+}
 </style>
 </head>
 <body>
 <main>
   <header>
-    <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="4" width="18" height="14" rx="3" fill="#4b42d6"/><rect x="12" y="12" width="18" height="14" rx="3" fill="#ff7a59" stroke="#fff" stroke-width="2"/></svg>
+    <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="4" width="18" height="14" rx="3" fill="#4b42d6"/><rect x="12" y="12" width="18" height="14" rx="3" fill="#ff7a59" stroke="#fff" stroke-width="2"/></svg>
     <h1>Yuxta</h1>
-    <small id="desktop"></small>
+    <span id="desktop"></span>
   </header>
 
-  <p class="state"><span class="dot" id="dot"></span><span id="state">Checking…</span></p>
-  <p class="hint" id="hint"></p>
-  <p class="error" id="error" role="alert" hidden></p>
-
-  <section id="running" hidden>
-    <div class="qr" id="qr" aria-label="QR code with the address to open on the device"></div>
-    <p class="url" id="url"></p>
-    <p class="stats" id="stats"></p>
+  <section class="panel">
+    <div class="row">
+      <div>
+        <div class="state"><span class="dot" id="dot"></span><span id="state" role="status">Checking…</span></div>
+        <p id="hint"></p>
+      </div>
+      <div class="actions">
+        <button id="check">Check this PC</button>
+        <select id="startMode" aria-label="Startup mode" hidden>
+          <option value="">Default mode</option>
+          <option value="mirror">Mirror</option>
+        </select>
+        <button id="toggle" disabled>Start</button>
+      </div>
+    </div>
+    <p class="error" id="error" role="alert" hidden></p>
+    <p class="error" id="controlError" role="alert" hidden></p>
+    <pre id="report" hidden></pre>
   </section>
 
-  <button class="primary" id="toggle" disabled>Start</button>
-  <button class="secondary" id="check">Check this PC</button>
-  <pre class="report" id="report" hidden></pre>
+  <div id="running" hidden>
+    <div class="column">
+      <section class="panel">
+        <div class="row">
+          <h2>Live preview</h2>
+          <div id="mode" role="group" aria-label="Display mode">
+            <button data-mode="mirror">Mirror</button>
+            <button data-mode="extend">Extend 1</button>
+            <button data-mode="extend2">Extend 2</button>
+          </div>
+        </div>
+        <div class="stage">
+          <canvas id="preview" aria-label="Live desktop preview"></canvas>
+          <div id="message">Connecting…</div>
+        </div>
+        <div class="row">
+          <p id="video"></p>
+          <label id="monitor" hidden>Preview
+            <select id="source"><option value="1">Monitor 1</option><option value="2">Monitor 2</option></select>
+          </label>
+        </div>
+        <p id="stats"></p>
+      </section>
+
+      <section class="panel">
+        <h2>Devices &amp; input test</h2>
+        <p id="testHint"></p>
+        <div id="devices"></div>
+      </section>
+    </div>
+
+    <div class="column">
+      <section class="panel">
+        <h2>Pair a device</h2>
+        <p>Scan the code or open the link. On first use, accept Yuxta’s certificate on your device.</p>
+        <div id="qr" aria-label="Pairing QR code"></div>
+        <p id="url"></p>
+      </section>
+
+      <form id="quality" class="panel">
+        <h2>Stream quality</h2>
+        <label>Bitrate (kbit/s) <input id="rate" type="number" min="500" max="200000" value="20000" required></label>
+        <label>Stream size (%) <input id="scale" type="number" min="25" max="100" value="100" required></label>
+        <label>Target fps <input id="fps" type="number" min="1" max="240" value="60" required></label>
+        <button id="apply">Apply to all devices</button>
+      </form>
+    </div>
+  </div>
 </main>
-<script>
+<script type="module">
 const token = new URLSearchParams(location.search).get('t') || '';
 const $ = id => document.getElementById(id);
-let running = false, busy = false;
+const modeButtons = document.querySelectorAll('[data-mode]');
+let running = false, busy = false, session = '', mode = '';
+let preview, refreshing = false;
+
+function query() { return new URLSearchParams({t: token, session}); }
 
 async function api(path, method = 'GET') {
-  const r = await fetch(`${path}?t=${encodeURIComponent(token)}`, { method });
-  if (!r.ok) throw new Error(await r.text());
-  return r.json();
+  const params = query();
+  if (path === '/api/start' && $('startMode').value) params.set('mode', $('startMode').value);
+  const response = await fetch(`${path}?${params}`, { method });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
 }
 
-function showError(text) { $('error').textContent = text || ''; $('error').hidden = !text; }
+function message(id, text) {
+  $(id).textContent = text || '';
+  $(id).hidden = !text;
+}
+
+function stopPreview() {
+  preview?.socket?.close();
+  preview?.player?.close();
+  preview = undefined;
+  $('preview').width = 0;
+}
+
+async function updatePreview() {
+  if (!session || mode === 'waiting') {
+    if (preview) stopPreview();
+    message('message', 'Choose a display mode or connect a device to load its profile.');
+    return;
+  }
+  if (!('VideoDecoder' in window)) {
+    message('message', 'Preview needs a browser with WebCodecs video support.');
+    return;
+  }
+  const url = `ws://${location.host}/preview/${$('source').value}?${query()}&v=1`;
+  if (preview?.url === url) return;
+  stopPreview();
+  message('message', 'Connecting…');
+  const current = preview = {url};
+  try {
+    const {videoPlayer} = await import(`/decoder.js?${query()}`);
+    if (preview !== current) return;
+    const ws = current.socket = new WebSocket(url);
+    const send = text => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(new TextEncoder().encode('\x01' + text));
+    };
+    current.player = videoPlayer($('preview'), send, text => message('message', text));
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => send('hello 1 Local preview');
+    ws.onmessage = event => {
+      if (preview === current) current.player.receive(event.data);
+    };
+    ws.onclose = () => {
+      if (preview !== current) return;
+      stopPreview();
+      message('message', 'Preview disconnected. Reconnecting…');
+    };
+  } catch {
+    if (preview === current) message('message', 'Could not load the video player. Reload the control page.');
+  }
+}
+$('source').onchange = updatePreview;
+
+function renderDevices(devices, dual) {
+  $('testHint').textContent = devices.length
+    ? 'Tap, move the pointer or press a key to see the last input received from each device.'
+    : 'Pair a device to test touch, mouse or keyboard input.';
+  // Keep each select in place while polling so an open dropdown retains focus.
+  const rows = new Map(Array.from($('devices').children, row => [row.id, row]));
+  for (const {id, name, output, input} of devices) {
+    const key = 'device-' + id;
+    let row = rows.get(key);
+    if (!row) {
+      row = document.createElement('div');
+      row.id = key;
+      const heading = document.createElement('div');
+      heading.className = 'row';
+      const label = document.createElement('strong');
+      label.textContent = `${name} · #${id}`;
+      const select = $('source').cloneNode(true);
+      select.removeAttribute('id');
+      select.setAttribute('aria-label', 'Output for ' + label.textContent);
+      select.onchange = () => control('/api/route/' + id + '/' + select.value);
+      heading.append(label, select);
+      row.append(heading, document.createElement('p'));
+      $('devices').append(row);
+    }
+    rows.delete(key);
+    const select = row.querySelector('select');
+    select.hidden = !dual;
+    select.disabled = busy;
+    if (!busy) select.value = output;
+    row.querySelector('p').textContent = input
+      ? `${new Date(input.ms).toLocaleTimeString()} · ${input.event}`
+      : 'No input received yet';
+  }
+  for (const row of rows.values()) row.remove();
+}
 
 function render(s) {
   running = s.running;
+  $('startMode').hidden = running;
   $('desktop').textContent = s.desktop;
-  $('running').hidden = !(s.running && !s.starting);
-  if (!s.running) {
+  $('running').hidden = !running || s.starting;
+  message('controlError', s.control_error);
+  const url = running && !s.starting ? s.url : '';
+  if ($('url').textContent !== url) {
+    $('devices').replaceChildren();
+    $('qr').innerHTML = s.qr || '';
+    $('url').textContent = url;
+    session = url ? new URL(url).searchParams.get('t') : '';
+  }
+  mode = s.mode;
+  if (!running) {
     $('dot').className = 'dot';
     $('state').textContent = 'Stopped';
-    $('hint').textContent = 'Start to add a virtual monitor to this PC, then open its address on your tablet or phone.';
+    $('hint').textContent = 'Start a session to preview your desktop and pair a device.';
   } else if (s.starting) {
     $('dot').className = 'dot wait';
     $('state').textContent = 'Starting…';
     $('hint').textContent = '';
   } else {
-    $('dot').className = s.device ? 'dot on' : 'dot wait';
-    $('state').textContent = s.device ? 'Device connected' : 'Waiting for a device';
-    $('hint').textContent = s.device ? `Virtual monitor ${s.monitor} is on the device.` : 'Scan the code or open the address on your device. The first time, accept the certificate warning: it is yuxta\'s own.';
-    $('qr').innerHTML = s.qr;
-    $('url').textContent = s.url;
-    $('stats').textContent = s.stats ? `Measured: ${s.stats}` : '';
+    const dual = mode === 'extend2';
+    const devices = s.devices || [];
+    $('dot').className = mode === 'waiting' ? 'dot wait' : 'dot on';
+    $('state').textContent = mode === 'waiting' ? 'Waiting for a device' : 'Session running';
+    $('hint').textContent = mode === 'waiting' ? 'The first device selects a profile. Choosing a mode now uses the global settings.'
+      : `${devices.length} device${devices.length === 1 ? '' : 's'} connected · ${dual ? 'Two virtual monitors' : (mode === 'mirror' ? 'Mirroring ' : 'Extending to ') + s.monitor}`;
+    for (const button of modeButtons) button.setAttribute('aria-pressed', button.dataset.mode === mode);
+    $('video').textContent = s.video || '';
+    $('stats').textContent = s.stats || '';
+    $('monitor').hidden = !dual;
+    if (!dual) $('source').value = '1';
+    renderDevices(devices, dual);
   }
-  if (!busy) { $('toggle').disabled = false; $('toggle').textContent = running ? 'Stop' : 'Start'; }
+  updatePreview();
+  $('toggle').textContent = running ? 'Stop' : 'Start';
+  $('toggle').disabled = false;
 }
 
 async function refresh() {
-  try { render(await api('/api/status')); }
-  catch { $('state').textContent = 'The control page stopped; run yuxta gui again'; $('dot').className = 'dot'; $('toggle').disabled = true; }
+  if (refreshing || busy) return;
+  refreshing = true;
+  try {
+    const status = await api('/api/status');
+    if (!busy) render(status);
+  } catch {
+    $('state').textContent = 'Control page unavailable. Run yuxta gui again.';
+    $('dot').className = 'dot';
+    $('toggle').disabled = true;
+  } finally { refreshing = false; }
 }
 
-$('toggle').onclick = async () => {
-  busy = true; showError('');
-  $('toggle').disabled = true;
-  $('toggle').textContent = running ? 'Stopping…' : 'Starting…';
+async function control(path) {
+  if (busy) return;
+  busy = true;
+  message('error', '');
+  const controls = document.querySelectorAll('#toggle, #startMode, [data-mode], #devices select');
+  for (const c of controls) c.disabled = true;
   try {
-    const r = await api(running ? '/api/stop' : '/api/start', 'POST');
-    if (!r.ok) showError(r.error);
-  } catch (e) { showError(String(e)); }
+    const r = await api(path, 'POST');
+    if (!r.ok) message('error', r.error);
+  } catch (e) { message('error', String(e)); }
   busy = false;
+  for (const c of controls) c.disabled = false;
   refresh();
+}
+
+for (const button of modeButtons) button.onclick = () => control('/api/mode/' + button.dataset.mode);
+$('toggle').onclick = () => {
+  $('toggle').textContent = running ? 'Stopping…' : 'Starting…';
+  control(running ? '/api/stop' : '/api/start');
+};
+
+$('quality').onsubmit = async e => {
+  e.preventDefault();
+  message('error', '');
+  try {
+    const path = ['/api/quality', $('rate').value, $('scale').value, $('fps').value].join('/');
+    const r = await api(path, 'POST');
+    if (!r.ok) message('error', r.error);
+    else {
+      $('apply').textContent = 'Request sent';
+      setTimeout(() => { $('apply').textContent = 'Apply to all devices'; }, 1500);
+    }
+  } catch (err) { message('error', String(err)); }
 };
 
 $('check').onclick = async () => {
   $('check').disabled = true; $('check').textContent = 'Checking…';
   try { const r = await api('/api/doctor', 'POST'); $('report').textContent = r.report; $('report').hidden = false; }
-  catch (e) { showError(String(e)); }
+  catch (e) { message('error', String(e)); }
   $('check').disabled = false; $('check').textContent = 'Check this PC';
 };
 
 refresh();
-setInterval(refresh, 2000);
+setInterval(refresh, 1000);
 </script>
 </body>
 </html>

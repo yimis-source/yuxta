@@ -11,3 +11,6 @@ anyhow = "1.0.105"
 wayland-client = "0.31.15"
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 yuxta-core.workspace = true
+evdev = "0.13.2"
+rustix = { version = "1.1.6", features = ["fs"] }
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }

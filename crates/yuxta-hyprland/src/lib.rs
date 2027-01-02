@@ -5,6 +5,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, bail};
+use yuxta_core::ipc::{self, Operation};
 use yuxta_core::{DisplayBackend, Monitor, MonitorSpec};
 
 /// How this Hyprland takes config changes at runtime.
@@ -73,13 +74,16 @@ impl Hyprland {
 
     fn apply_rule(&self, spec: &MonitorSpec) -> anyhow::Result<()> {
         let mode = format!("{}x{}@{}", spec.width, spec.height, spec.refresh_hz);
-        match self.api {
+        let reply = match self.api {
             ConfigApi::Lua => {
                 let code = format!("hl.monitor({{ output = \"{}\", mode = \"{mode}\", position = \"{}\", scale = \"1\" }})", spec.name, spec.position);
                 hyprctl(&["eval", &code])?
             }
             ConfigApi::Keyword => hyprctl(&["keyword", "monitor", &format!("{},{mode},{},1", spec.name, spec.position)])?,
         };
+        // A rejected rule can leave a new output at the right resolution
+        // but overlapping the first one. Check the IPC response as well.
+        anyhow::ensure!(reply == "ok", "Hyprland refused the monitor rule for {}: {reply}", spec.name);
         Ok(())
     }
 
@@ -99,7 +103,58 @@ impl Hyprland {
     }
 }
 
+/// Build an updated monitor rule from the active mode, preserving the other
+/// transform/scale value and position instead of resetting to preferred.
+fn monitor_rule(api: ConfigApi, op: &Operation, json: &str) -> anyhow::Result<Vec<String>> {
+    op.validate()?;
+    let (Operation::Scale(output, _) | Operation::Transform(output, _)) = op else { bail!("expected a monitor operation") };
+    let list: Vec<serde_json::Value> = serde_json::from_str(json)?;
+    let m = list.iter().find(|m| m["name"] == *output).context("output is not active")?;
+    let mode = format!(
+        "{}x{}@{}",
+        m["width"].as_u64().context("missing width")?,
+        m["height"].as_u64().context("missing height")?,
+        m["refreshRate"].as_f64().context("missing refreshRate")?
+    );
+    let position = format!("{}x{}", m["x"].as_i64().context("missing x")?, m["y"].as_i64().context("missing y")?);
+    let scale = if let Operation::Scale(_, factor) = op { *factor } else { m["scale"].as_f64().context("missing scale")? };
+    let transform = if let Operation::Transform(_, n) = op { u64::from(*n) } else { m["transform"].as_u64().context("missing transform")? };
+    Ok(match api {
+        ConfigApi::Lua => vec![
+            "eval".into(),
+            format!(r#"hl.monitor({{ output = "{output}", mode = "{mode}", position = "{position}", scale = "{scale}", transform = {transform} }})"#),
+        ],
+        ConfigApi::Keyword => vec!["keyword".into(), "monitor".into(), format!("{output},{mode},{position},{scale},transform,{transform}")],
+    })
+}
+
 impl DisplayBackend for Hyprland {
+    fn mirror(&self, output: Option<&str>) -> anyhow::Result<Monitor> {
+        // Unlike `monitors all`, this excludes disabled connectors.
+        ipc::select(parse_monitors(&hyprctl(&["-j", "monitors"])?)?, output)
+    }
+
+    fn ipc(&self, operation: &Operation) -> anyhow::Result<String> {
+        operation.validate()?;
+        let reply = match operation {
+            Operation::Native(args) => return hyprctl(&args.iter().map(String::as_str).collect::<Vec<_>>()),
+            Operation::MoveWindow(output) => match self.api {
+                ConfigApi::Lua => hyprctl(&["eval", &format!(r#"hl.dispatch(hl.dsp.window.move({{ monitor = "{output}" }}))"#)]),
+                ConfigApi::Keyword => hyprctl(&["dispatch", "movewindow", &format!("mon:{output}")]),
+            },
+            Operation::Workspace(output, workspace) => match self.api {
+                ConfigApi::Lua => hyprctl(&["eval", &format!(r#"hl.dispatch(hl.dsp.workspace.move({{ workspace = "{workspace}", monitor = "{output}" }}))"#)]),
+                ConfigApi::Keyword => hyprctl(&["dispatch", "moveworkspacetomonitor", workspace, output]),
+            },
+            Operation::Scale(..) | Operation::Transform(..) => {
+                let args = monitor_rule(self.api, operation, &hyprctl(&["-j", "monitors"])?)?;
+                hyprctl(&args.iter().map(String::as_str).collect::<Vec<_>>())
+            }
+        }?;
+        anyhow::ensure!(reply == "ok", "Hyprland refused the operation: {reply}");
+        Ok(reply)
+    }
+
     fn create(&self, spec: &MonitorSpec) -> anyhow::Result<Monitor> {
         if self.monitors()?.iter().any(|m| m.name == spec.name) {
             // Left over from a session that did not end cleanly.
@@ -113,7 +168,7 @@ impl DisplayBackend for Hyprland {
         match result {
             Ok(ms) => ms.into_iter().find(|m| m.name == spec.name).context("the virtual monitor vanished"),
             Err(e) => {
-                let _ = self.remove(&spec.name);
+                self.remove(&spec.name).with_context(|| format!("{e:#}; also failed to clean up {}", spec.name))?;
                 Err(e)
             }
         }
@@ -153,6 +208,15 @@ pub fn parse_monitors(json: &str) -> anyhow::Result<Vec<Monitor>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monitor_rule_preserves_geometry_and_other_property() {
+        let json = r#"[{"name":"DP-1","x":-100,"y":0,"width":1920,"height":1080,"scale":1.25,"refreshRate":59.94,"transform":2}]"#;
+        let keyword = monitor_rule(ConfigApi::Keyword, &Operation::Transform("DP-1".into(), 3), json).unwrap();
+        assert_eq!(keyword[2], "DP-1,1920x1080@59.94,-100x0,1.25,transform,3");
+        let lua = monitor_rule(ConfigApi::Lua, &Operation::Scale("DP-1".into(), 2.0), json).unwrap();
+        assert!(lua[1].contains(r#"scale = "2", transform = 2"#));
+    }
 
     #[test]
     fn versions_compare_by_major_and_minor() {

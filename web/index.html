@@ -12,13 +12,47 @@
 html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #status { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #ddd; font: 16px system-ui, sans-serif; text-align: center; max-width: 80%; }
-#full { position: fixed; right: 12px; bottom: 12px; padding: 8px 12px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, 0.15); color: #fff; font: 14px system-ui, sans-serif; }
+#tools { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); font: 14px system-ui, sans-serif; color: white; display: flex; align-items: flex-end; gap: 6px; }
+button, input, select, summary { color: inherit; background: #202126de; border: 1px solid #ffffff42; border-radius: 8px; padding: 8px 10px; font: inherit; }
+summary, button, select { cursor: pointer; }
+summary { list-style: none; }
+button:hover, summary:hover { background: #374153; }
+input, select { width: 9em; box-sizing: border-box; font-size: 16px; }
+#panel { position: absolute; bottom: 48px; right: 0; display: grid; gap: 12px; background: #16171bf5; padding: 16px; border-radius: 12px; box-shadow: 0 6px 28px #0008; width: min(290px, 100vw - 60px); max-height: calc(100dvh - 112px); overflow: auto; touch-action: pan-y; }
+form { display: grid; gap: 8px; }
+label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+#typing { width: 100%; }
+#keys { display: flex; gap: 4px; flex-wrap: wrap; }
+#quality button { background: #3257ab; }
+canvas:focus { outline: none; }
 </style>
 </head>
 <body>
-<canvas id="screen"></canvas>
+<canvas id="screen" tabindex="0" aria-label="Remote desktop"></canvas>
 <div id="status">Connecting...</div>
+<div id="tools">
+<button id="audio" type="button" hidden>Enable sound</button>
+<details id="settings">
+<summary>Controls</summary>
+<div id="panel">
+<label>Mouse <select id="mouse"><option value="absolute">Absolute</option><option value="relative">Relative</option></select></label>
+<input id="typing" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Send text to desktop" placeholder="Type on desktop">
+<div id="keys"><button data-key="1">Esc</button><button data-key="15">Tab</button><button data-key="14">Backspace</button><button data-key="28">Enter</button></div>
+<form id="quality">
+<strong>Video for all viewers</strong>
+<label>Bitrate (kbps) <input id="bitrate" type="number" min="500" max="200000" value="20000" required></label>
+<label>Scale (%) <input id="scale" type="number" min="25" max="100" value="100" required></label>
+<label>Target fps <input id="fps" type="number" min="1" max="240" value="60" required></label>
+<button>Apply video settings</button>
+</form>
+<form id="device">
+<label>Device name <input id="name" maxlength="64" required></label>
+<button>Save and reconnect</button>
+</form>
+</div>
+</details>
 <button id="full" type="button">Full screen</button>
+</div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

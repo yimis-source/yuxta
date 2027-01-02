@@ -78,10 +78,16 @@ pub struct Screencopy {
     gpu_format: (u32, u32, u32),
     /// Copy the next frame right away instead of waiting for a change.
     now: bool,
-    _connection: Connection,
+    connection: Connection,
 }
 
 impl Screencopy {
+    /// Interrupt a pending copy_with_damage when retiring this capture.
+    /// Each Screencopy has a dedicated connection, separate from input and IPC.
+    pub fn cancellation_socket(&self) -> anyhow::Result<std::os::unix::net::UnixStream> {
+        Ok(self.connection.as_fd().try_clone_to_owned()?.into())
+    }
+
     /// Makes the next frame come at once, even if nothing changed: after a
     /// pause, the last frame seen may be out of date.
     pub fn refresh(&mut self) {
@@ -108,7 +114,7 @@ impl Screencopy {
             let names: Vec<&str> = state.outputs.iter().filter_map(|(_, n)| n.as_deref()).collect();
             bail!("no output named {output} (found: {})", names.join(", "));
         };
-        Ok(Self { queue, state, output, buffer: None, gpu: Vec::new(), gpu_format: (0, 0, 0), now: true, _connection: connection })
+        Ok(Self { queue, state, output, buffer: None, gpu: Vec::new(), gpu_format: (0, 0, 0), now: true, connection })
     }
 
     /// The GPU buffer format the compositor copies this output into: DRM

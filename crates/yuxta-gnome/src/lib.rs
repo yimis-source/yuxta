@@ -11,10 +11,14 @@ use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use yuxta_capture::PipeWireCapture;
+use yuxta_core::ipc::{self, Operation};
 use yuxta_core::{Button, CaptureBackend, DisplayBackend, InputBackend, InputEvent, Monitor, MonitorSpec};
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
+pub mod session;
+
+const DISPLAY: &str = "org.gnome.Mutter.DisplayConfig";
 const BUS: &str = "org.gnome.Mutter.RemoteDesktop";
 const SCREENCAST_BUS: &str = "org.gnome.Mutter.ScreenCast";
 /// `cursor-mode` embedded: Mutter draws the cursor into the frames.
@@ -30,6 +34,33 @@ const SETTLE: Duration = Duration::from_secs(10);
 /// Whether this process runs inside a GNOME session.
 pub fn in_session() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|d| d.eq_ignore_ascii_case("GNOME")))
+}
+
+// GetCurrentState returns both physical connectors and logical groups. Match
+// their monitor specs, excluding inactive modes even when a cable is present.
+type Properties = HashMap<String, OwnedValue>;
+type Spec = (String, String, String, String);
+type Mode = (String, i32, i32, f64, f64, Vec<f64>, Properties);
+type Physical = (Spec, Vec<Mode>, Properties);
+type Logical = (i32, i32, f64, u32, bool, Vec<Spec>, Properties);
+type DisplayState = (u32, Vec<Physical>, Vec<Logical>, Properties);
+
+fn current<'a>(monitors: &'a [Physical], spec: &Spec) -> Option<&'a Mode> {
+    let (_, modes, _) = monitors.iter().find(|m| m.0 == *spec)?;
+    modes.iter().find(|mode| mode.6.get("is-current").is_some_and(|v| bool::try_from(v).unwrap_or(false)))
+}
+
+fn active(state: &DisplayState) -> Vec<Monitor> {
+    let mut monitors = Vec::new();
+    for (x, y, _, transform, _, specs, _) in &state.2 {
+        for spec in specs {
+            if let Some((_, w, h, ..)) = current(&state.1, spec) {
+                let (width, height) = if transform % 2 == 1 { (*h, *w) } else { (*w, *h) };
+                monitors.push(Monitor { name: spec.0.clone(), x: *x, y: *y, width: width as u32, height: height as u32 });
+            }
+        }
+    }
+    monitors
 }
 
 struct Live {
@@ -56,7 +87,51 @@ impl Gnome {
         Proxy::new(&self.bus, bus, path, interface).with_context(|| format!("reaching {interface} (is this GNOME on Wayland?)"))
     }
 
-    fn start(&self, spec: &MonitorSpec) -> anyhow::Result<Live> {
+    fn display(&self) -> anyhow::Result<Proxy<'static>> {
+        self.proxy(DISPLAY, "/org/gnome/Mutter/DisplayConfig", DISPLAY)
+    }
+
+    /// Caller must keep this backend alive and stop the session via the backend.
+    pub fn remote_session(&self) -> anyhow::Result<session::RemoteSessionProxy<'static>> {
+        let path = self.live.lock().unwrap().as_ref().context("no active remote desktop")?.session.clone();
+        Ok(session::RemoteSessionProxy::builder(&self.bus).path(path)?.build()?)
+    }
+
+    pub fn stream_path(&self) -> Option<OwnedObjectPath> {
+        self.live.lock().unwrap().as_ref().map(|l| l.stream.clone())
+    }
+
+    fn configure(&self, op: &Operation) -> anyhow::Result<String> {
+        let proxy = self.display()?;
+        let (serial, physical, logical, _): DisplayState = proxy.call("GetCurrentState", &())?;
+        let mut layout = Vec::new();
+        let mut changed = false;
+        for (x, y, mut scale, mut transform, primary, specs, _) in logical {
+            let mut connectors = Vec::new();
+            for spec in specs {
+                let mode = current(&physical, &spec).context("missing current display mode")?;
+                match op {
+                    Operation::Scale(output, factor) if *output == spec.0 => {
+                        scale = *factor;
+                        changed = true;
+                    }
+                    Operation::Transform(output, n) if *output == spec.0 => {
+                        transform = u32::from(*n);
+                        changed = true;
+                    }
+                    _ => {}
+                }
+                connectors.push((spec.0, mode.0.as_str(), Properties::new()));
+            }
+            layout.push((x, y, scale, transform, primary, connectors));
+        }
+        anyhow::ensure!(changed, "no matching active monitor");
+        // Temporary (method 1). Mutter rejects overlaps and unsupported scales.
+        let () = proxy.call("ApplyMonitorsConfig", &(serial, 1u32, layout, Properties::new()))?;
+        Ok("ok".into())
+    }
+
+    fn start(&self, mut monitor: Monitor, mirror: bool) -> anyhow::Result<Live> {
         let remote = self.proxy(BUS, "/org/gnome/Mutter/RemoteDesktop", BUS)?;
         let session: OwnedObjectPath = remote.call("CreateSession", &()).context("Mutter refused a remote desktop session")?;
         let session_proxy = self.proxy(BUS, session.as_str(), "org.gnome.Mutter.RemoteDesktop.Session")?;
@@ -66,8 +141,13 @@ impl Gnome {
             let options = HashMap::from([("remote-desktop-session-id", Value::from(id.as_str()))]);
             let cast: OwnedObjectPath = screencast.call("CreateSession", &(options,)).context("Mutter refused a screen cast session")?;
             let cast_proxy = self.proxy(SCREENCAST_BUS, cast.as_str(), "org.gnome.Mutter.ScreenCast.Session")?;
-            let options = HashMap::from([("cursor-mode", Value::from(CURSOR_EMBEDDED)), ("is-platform", Value::from(true))]);
-            let stream: OwnedObjectPath = cast_proxy.call("RecordVirtual", &(options,)).context("Mutter could not create the virtual monitor")?;
+            let mut options = HashMap::from([("cursor-mode", Value::from(CURSOR_EMBEDDED))]);
+            let stream: OwnedObjectPath = if mirror {
+                cast_proxy.call("RecordMonitor", &(monitor.name.as_str(), options)).context("Mutter could not record the selected monitor")?
+            } else {
+                options.insert("is-platform", Value::from(true));
+                cast_proxy.call("RecordVirtual", &(options,)).context("Mutter could not create the virtual monitor")?
+            };
             let stream_proxy = self.proxy(SCREENCAST_BUS, stream.as_str(), "org.gnome.Mutter.ScreenCast.Stream")?;
             let added = stream_proxy.receive_signal("PipeWireStreamAdded")?;
             let (tx, rx) = std::sync::mpsc::channel();
@@ -80,8 +160,9 @@ impl Gnome {
             let node = rx.recv_timeout(SETTLE).context("Mutter did not start the stream")??;
             // Where Mutter put the monitor; it lays it out itself.
             let params: HashMap<String, OwnedValue> = stream_proxy.get_property("Parameters").unwrap_or_default();
-            let (x, y) = params.get("position").and_then(|v| <(i32, i32)>::try_from(v.clone()).ok()).unwrap_or((0, 0));
-            let monitor = Monitor { name: spec.name.clone(), x, y, width: spec.width, height: spec.height };
+            if let Some(pos) = params.get("position").and_then(|v| <(i32, i32)>::try_from(v.clone()).ok()) {
+                (monitor.x, monitor.y) = pos;
+            }
             Ok(Live { monitor, session: session.clone(), stream: stream.clone(), node })
         })();
         if result.is_err() {
@@ -92,8 +173,37 @@ impl Gnome {
 }
 
 impl DisplayBackend for Gnome {
+    fn mirror(&self, output: Option<&str>) -> anyhow::Result<Monitor> {
+        let live = self.start(ipc::select(self.monitors()?, output)?, true)?;
+        let monitor = live.monitor.clone();
+        *self.live.lock().unwrap() = Some(live);
+        Ok(monitor)
+    }
+
+    fn stop_mirror(&self, name: &str) -> anyhow::Result<()> {
+        self.remove(name)
+    }
+
+    fn ipc(&self, operation: &Operation) -> anyhow::Result<String> {
+        operation.validate()?;
+        match operation {
+            Operation::Scale(..) | Operation::Transform(..) => self.configure(operation),
+            Operation::Native(args) => {
+                let [service, rest @ ..] = &args[..] else { bail!("expected a Mutter service") };
+                let bus = match service.as_str() {
+                    "display" => DISPLAY,
+                    "remote" => BUS,
+                    "cast" => SCREENCAST_BUS,
+                    _ => bail!("expected display, remote or cast"),
+                };
+                ipc::dbus_call(bus, rest)
+            }
+            _ => bail!("Mutter RemoteDesktop does not expose window or workspace placement"),
+        }
+    }
+
     fn create(&self, spec: &MonitorSpec) -> anyhow::Result<Monitor> {
-        let live = self.start(spec)?;
+        let live = self.start(Monitor { name: spec.name.clone(), x: 0, y: 0, width: spec.width, height: spec.height }, false)?;
         let monitor = live.monitor.clone();
         *self.live.lock().unwrap() = Some(live);
         Ok(monitor)
@@ -109,7 +219,7 @@ impl DisplayBackend for Gnome {
     }
 
     fn monitors(&self) -> anyhow::Result<Vec<Monitor>> {
-        Ok(self.live.lock().unwrap().iter().map(|l| l.monitor.clone()).collect())
+        Ok(active(&self.display()?.call("GetCurrentState", &())?))
     }
 
     fn capture(&self, monitor: &Monitor, fps: u32) -> Option<anyhow::Result<Box<dyn CaptureBackend + Send>>> {
@@ -145,7 +255,14 @@ impl RemoteInput {
 impl InputBackend for RemoteInput {
     fn send(&mut self, event: InputEvent) -> anyhow::Result<()> {
         match event {
-            InputEvent::Move { x, y } => {
+            InputEvent::Relative { dx, dy } => self.notify("NotifyPointerMotionRelative", &(dx, dy)),
+            InputEvent::Key { code, pressed } => self.notify("NotifyKeyboardKeycode", &(u32::from(code), pressed)),
+            InputEvent::Text(ch) => {
+                let keysym = if ch as u32 <= 0xff { ch as u32 } else { 0x01000000 | ch as u32 };
+                self.notify("NotifyKeyboardKeysym", &(keysym, true))?;
+                self.notify("NotifyKeyboardKeysym", &(keysym, false))
+            }
+            InputEvent::Move { x, y } | InputEvent::Pen { x, y, .. } => {
                 let px = x.clamp(0.0, 1.0) * f64::from(self.size.0.max(1) - 1);
                 let py = y.clamp(0.0, 1.0) * f64::from(self.size.1.max(1) - 1);
                 self.notify("NotifyPointerMotionAbsolute", &(self.stream.as_str(), px, py))
@@ -159,5 +276,21 @@ impl InputBackend for RemoteInput {
             }
             InputEvent::Scroll { dx, dy } => self.notify("NotifyPointerAxis", &(dx, dy, AXIS_SOURCE_FINGER)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn display_state_resolves_current_mode_and_rotation() {
+        let spec = ("DP-1".into(), "vendor".into(), "panel".into(), "serial".into());
+        let current = Properties::from([("is-current".into(), OwnedValue::from(true))]);
+        let modes = vec![("off".into(), 800, 600, 60.0, 1.0, vec![], Properties::new()), ("on".into(), 1920, 1080, 60.0, 1.0, vec![], current)];
+        let physical = vec![(spec.clone(), modes, Properties::new())];
+        let logical = vec![(-720, 0, 1.5, 1, true, vec![spec], Properties::new())];
+        let state = (1, physical, logical, Properties::new());
+        assert_eq!(active(&state), [Monitor { name: "DP-1".into(), x: -720, y: 0, width: 1080, height: 1920 }]);
     }
 }

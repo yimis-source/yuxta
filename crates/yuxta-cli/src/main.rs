@@ -1,8 +1,10 @@
+mod control;
 mod desktop;
 mod doctor;
 mod gui;
 mod pipeline;
 mod record;
+mod services;
 mod session;
 
 use std::path::PathBuf;
@@ -27,6 +29,26 @@ enum Command {
         foreground: bool,
         #[command(flatten)]
         args: UpArgs,
+    },
+    /// Duplicate an active output without changing the desktop layout
+    Mirror {
+        output: Option<String>,
+        #[arg(long)]
+        foreground: bool,
+        #[command(flatten)]
+        args: UpArgs,
+    },
+    /// Start a USB-only session using adb reverse
+    Adb {
+        #[arg(long)]
+        foreground: bool,
+        #[command(flatten)]
+        args: UpArgs,
+    },
+    /// Local desktop controls: move-window, workspace, scale, transform, native
+    Ipc {
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
     /// Stop streaming and remove the virtual monitor
     Down,
@@ -58,6 +80,18 @@ enum Command {
 /// Flags that override `~/.config/yuxta/config.toml` for one session.
 #[derive(Args)]
 struct UpArgs {
+    /// Listen on loopback only and forward via adb reverse
+    #[arg(long)]
+    usb: bool,
+    /// Number of simultaneous viewers
+    #[arg(long)]
+    max_devices: Option<usize>,
+    /// Forward the default audio sink via parec
+    #[arg(long)]
+    audio: bool,
+    /// Advertise the LAN session via Avahi
+    #[arg(long)]
+    discovery: bool,
     /// Name of the virtual monitor
     #[arg(long)]
     name: Option<String>,
@@ -86,6 +120,18 @@ struct UpArgs {
 
 impl UpArgs {
     fn apply(self, mut c: Config) -> anyhow::Result<Config> {
+        for profile in &mut c.profiles {
+            profile.width = self.width.or(profile.width);
+            profile.height = self.height.or(profile.height);
+            profile.refresh_hz = self.refresh.or(profile.refresh_hz);
+            profile.bitrate_kbps = self.bitrate.or(profile.bitrate_kbps);
+            if self.position.is_some() {
+                profile.position.clone_from(&self.position);
+            }
+        }
+        c.max_devices = self.max_devices.unwrap_or(c.max_devices);
+        c.audio |= self.audio;
+        c.discovery |= self.discovery;
         c.monitor_name = self.name.unwrap_or(c.monitor_name);
         c.width = self.width.unwrap_or(c.width);
         c.height = self.height.unwrap_or(c.height);
@@ -113,9 +159,17 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Doctor => doctor::run(),
-        Command::Up { foreground, args } => {
-            report(Config::load().and_then(|c| args.apply(c)).and_then(|c| if foreground { session::up(&c) } else { session::up_background() }))
+        Command::Up { foreground, args } => report(start(foreground, args, session::Start::Configured)),
+        Command::Mirror { foreground, args, output } => report(start(foreground, args, session::Start::Mirror(output))),
+        Command::Adb { foreground, mut args } => {
+            args.usb = true;
+            report(start(foreground, args, session::Start::Configured))
         }
+        Command::Ipc { args } => report((|| {
+            let op = yuxta_core::ipc::Operation::parse(&args)?;
+            println!("{}", desktop::connect()?.ipc(&op)?);
+            Ok(())
+        })()),
         Command::Record { file, seconds, software, memory, monitor } => {
             report(Config::load().and_then(|c| monitor.apply(c)).and_then(|c| record::record(&c, &file, seconds, software, memory)))
         }
@@ -124,4 +178,10 @@ fn main() -> ExitCode {
         Command::Status => report(session::status()),
         Command::Gui => report(gui::run()),
     }
+}
+
+fn start(foreground: bool, args: UpArgs, start: session::Start) -> anyhow::Result<()> {
+    let usb = args.usb;
+    let config = args.apply(Config::load()?)?;
+    if foreground { session::up(&config, start, usb) } else { session::up_background() }
 }

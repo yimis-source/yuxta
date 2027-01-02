@@ -6,6 +6,7 @@ use anyhow::Context as _;
 use serde::Deserialize;
 
 use crate::MonitorSpec;
+use crate::automation::{Hooks, Profile};
 
 /// Name the virtual monitor gets unless configured.
 pub const DEFAULT_MONITOR: &str = "YUXTA";
@@ -27,6 +28,11 @@ pub struct Config {
     pub position: String,
     pub bitrate_kbps: u32,
     pub port: u16,
+    pub max_devices: usize,
+    pub profiles: Vec<Profile>,
+    pub hooks: Hooks,
+    pub audio: bool,
+    pub discovery: bool,
     pub disconnect_timeout_s: u32,
 }
 
@@ -40,6 +46,11 @@ impl Default for Config {
             position: "auto-right".to_string(),
             bitrate_kbps: DEFAULT_BITRATE_KBPS,
             port: DEFAULT_PORT,
+            max_devices: 1,
+            profiles: Vec::new(),
+            hooks: Hooks::default(),
+            audio: false,
+            discovery: false,
             disconnect_timeout_s: DEFAULT_DISCONNECT_TIMEOUT_S,
         }
     }
@@ -83,6 +94,10 @@ impl Config {
             !self.position.is_empty() && self.position.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
             "position must be one word, such as auto-right or 1920x0"
         );
+        anyhow::ensure!((1..=64).contains(&self.max_devices), "max_devices must be between 1 and 64");
+        for p in &self.profiles {
+            p.apply(self).validate().with_context(|| format!("invalid profile {:?}", p.name))?;
+        }
         Ok(())
     }
 

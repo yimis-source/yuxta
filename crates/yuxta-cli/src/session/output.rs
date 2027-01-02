@@ -45,8 +45,11 @@ impl<'a> Lease<'a> {
 
 impl Drop for Lease<'_> {
     fn drop(&mut self) {
-        if let Err(e) = self.close() {
-            eprintln!("yuxta: {e:#}");
+        let removing = self.active && matches!(self.mode, Mode::Extend);
+        match self.close() {
+            Ok(()) if removing => println!("Removed the virtual monitor {}.", self.monitor.name),
+            Ok(()) => {}
+            Err(e) => eprintln!("yuxta: {e:#}"),
         }
     }
 }

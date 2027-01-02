@@ -2,12 +2,11 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.4.0 - 2027-01-02
 
 ### Added
 
 - KDE Plasma Wayland supports two simultaneous virtual outputs in Extend 2, with separate PipeWire streams and per-output input.
-
 - Mirror active outputs and control the desktop through local IPC.
 - Share one stream across viewers with keyboard, mouse, pen and touch input.
 - Change stream quality live from the device or desktop GUI.
@@ -18,6 +17,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Extend 2 keeps two paired devices connected by default and assigns them to separate monitors, while preserving manual routes and output profiles.
 - The GUI recognizes an exited child while waiting for shutdown.
+- The session says again when it has removed the virtual monitor.
 
 ## 0.3.1 - 2026-12-19
 

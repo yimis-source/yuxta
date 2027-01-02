@@ -8,7 +8,7 @@ The tablet screen in the demo is a real recording of the virtual monitor. [Watch
 
 Yuxta turns any device with a browser (a tablet, a phone, another computer) into a real extended monitor for a Linux PC. Run one command on the PC, open the link or scan the QR code on the device, and you see and control the virtual monitor by touch. Nothing is installed on the device.
 
-> **Experimental branch based on 0.3.1.** Hyprland, Sway, KDE Plasma and GNOME on Wayland, plus experimental X11. `yuxta gui` works without a terminal. For the original release, see [Desktops](#desktops) for how each one was tested, and [Performance](#performance) for what was measured.
+> **Status: 0.4.0.** Hyprland, Sway, KDE Plasma and GNOME on Wayland, plus experimental X11. New in 0.4: two devices at once on two monitors (Extend 2), mirror mode, keyboard, audio, USB through adb, profiles and hooks, and a control center in `yuxta gui`. See [Desktops](#desktops) for how each one was tested, and [Performance](#performance) for what was measured.
 
 ## Requirements
 
@@ -138,6 +138,8 @@ Hooks receive `YUXTA_EVENT`, `YUXTA_DEVICE`, `YUXTA_DEVICE_ID`, `YUXTA_PROFILE`,
 See [SECURITY.md](SECURITY.md) to report a vulnerability.
 
 ## Experimental verification
+
+On Hyprland in Extend 2, with two 2000x1200 virtual monitors and the first device pinned to monitor 1 before the second one connected, two headless Chrome viewers each decoded about 20 frames a second on their own monitor for the whole test, and a tap on each one moved the pointer to its own monitor.
 
 Two headless Chrome viewers on the same host received a 960×640 Xvfb mirror, then switched live to 480×320, x264 at 3500 kbit/s and a target of 25 fps with audio enabled. The desktop alternated solid colors roughly every 100 ms. In one short `yuxta status` sample, viewer 1 reported 4.5 ms p50 and 6.4 ms p95 over 51 frames, viewer 2 reported 4.8 ms p50 and 6.2 ms p95 over 52 frames. X11 timestamps the frame after the shared memory copy and the browser measures through canvas draw. This synthetic check excludes physical display, USB and Wi-Fi latency.
 

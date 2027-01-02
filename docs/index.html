@@ -210,7 +210,7 @@ footer a:hover { color: var(--ink); }
         <a class="btn btn-dark" href="#install">Install</a>
         <a class="btn btn-soft" href="https://github.com/yimis-source/yuxta">Source</a>
       </div>
-      <small>Version 0.3 for Linux: Hyprland, Sway, KDE Plasma and GNOME on Wayland, X11 experimental, and a control page if you'd rather not use a terminal. Free and open source, Apache-2.0.</small>
+      <small>Version 0.4 for Linux: Hyprland, Sway, KDE Plasma and GNOME on Wayland, X11 experimental. New: two tablets on two monitors at once, mirror mode, keyboard, sound, USB for Android and a control center if you'd rather not use a terminal. Free and open source, Apache-2.0.</small>
     </div>
 
     <div class="panel stage" aria-label="A terminal running yuxta up next to a tablet showing the extended desktop">
@@ -284,10 +284,12 @@ Device connected. <span class="caret"></span></pre>
       <ul class="cmds">
         <li><code>yuxta up</code>Creates the virtual monitor, shows the link and QR code and gives the terminal back</li>
         <li><code>yuxta down</code>Stops everything and removes the monitor</li>
+        <li><code>yuxta mirror</code>Shows a screen you already have on the device instead of adding one</li>
+        <li><code>yuxta adb</code>Connects an Android device over its USB cable</li>
         <li><code>yuxta pair</code>Shows the link and QR code again</li>
         <li><code>yuxta doctor</code>Checks the compositor, GPU, firewall and network</li>
         <li><code>yuxta status</code>Shows the session, the device and its latency</li>
-        <li><code>yuxta gui</code>The same in a page in your browser: start, stop, QR code and checks</li>
+        <li><code>yuxta gui</code>A control center in your browser: live preview, mirror, one or two monitors, a monitor for each device, QR code and checks</li>
       </ul>
     </div>
     <div class="install">
@@ -327,7 +329,7 @@ Device connected. <span class="caret"></span></pre>
       <ul class="reqs">
         <li>Linux<span>Hyprland, Sway, KDE Plasma 6 or GNOME on Wayland; X11 is experimental.</span></li>
         <li>FFmpeg and a GPU with VA-API H.264<span>AMD or Intel. Software encoding is the fallback.</span></li>
-        <li>The same local network<span>Yuxta listens only on your local address, never on the internet.</span></li>
+        <li>The same local network, or a USB cable<span>Yuxta listens only on your local address, never on the internet. Android devices can also use USB with <code>yuxta adb</code>.</span></li>
         <li>A browser with WebCodecs on the device<span>A recent Chrome or Edge. The screen stays on while it shows the monitor.</span></li>
       </ul>
     </div>

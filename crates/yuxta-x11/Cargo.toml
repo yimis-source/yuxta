@@ -9,5 +9,5 @@ rust-version.workspace = true
 [dependencies]
 yuxta-core.workspace = true
 anyhow = "1.0.105"
-x11rb = { version = "0.13", features = ["shm", "damage", "xtest", "allow-unsafe-code"] }
+x11rb = { version = "0.14", features = ["shm", "damage", "xtest", "allow-unsafe-code"] }
 memmap2 = "0.9.12"
